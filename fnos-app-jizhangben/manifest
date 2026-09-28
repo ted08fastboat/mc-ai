@@ -1,0 +1,10 @@
+appname               = jizhangben
+version               = 1.0.0
+display_name          = 记账本
+desc                  = 自托管记账本：三池预算、截图识别记账、多端同步
+platform              = x86
+source                = thirdparty
+maintainer            = mc-ai
+distributor           = mc-ai
+desktop_uidir         = ui
+desktop_applaunchname = jizhangben.Application

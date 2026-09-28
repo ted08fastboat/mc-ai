@@ -1,0 +1,14 @@
+{
+    ".url": {
+        "jizhangben.Application": {
+            "title": "记账本",
+            "desc": "自托管记账本 · 三池预算",
+            "icon": "images/icon_{0}.png",
+            "type": "iframe",
+            "protocol": "http",
+            "port": "3000",
+            "url": "/",
+            "allUsers": true
+        }
+    }
+}

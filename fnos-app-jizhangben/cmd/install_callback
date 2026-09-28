@@ -1,0 +1,37 @@
+#!/bin/bash
+#
+# 安装后：写下默认容器名/端口，检查容器和data目录是否就绪。
+#
+PKGVAR="${TRIM_PKGVAR:-/tmp/jizhangben-fpk}"
+mkdir -p "$PKGVAR" 2>/dev/null
+LOG_FILE="$PKGVAR/install.log"
+CONF_FILE="$PKGVAR/config"
+
+[ -s "$CONF_FILE" ] || printf "jizhangben\n3000\n" > "$CONF_FILE" 2>/dev/null
+
+{
+    echo "=== $(date '+%Y-%m-%d %H:%M:%S') 安装后处理 ==="
+    echo "容器: $(sed -n '1p' "$CONF_FILE" 2>/dev/null)"
+    echo "端口: $(sed -n '2p' "$CONF_FILE" 2>/dev/null)"
+
+    if docker inspect jizhangben >/dev/null 2>&1; then
+        echo "容器状态: $(docker inspect --format '{{.State.Status}}' jizhangben 2>/dev/null)"
+        echo "数据卷: $(docker inspect --format '{{range .Mounts}}{{.Source}} -> {{.Destination}}{{end}}' jizhangben 2>/dev/null)"
+    else
+        echo "警告：找不到容器 jizhangben，桌面图标会打不开页面"
+    fi
+
+    # 确保数据目录存在（账本数据都在这里，备份就复制它）
+    DATA_DIR="/vol1/@appshare/DeepSeekHarness/workspace/jizhangben-data"
+    if [ ! -d "$DATA_DIR" ]; then
+        mkdir -p "$DATA_DIR" 2>/dev/null && echo "已创建数据目录 $DATA_DIR"
+    else
+        echo "数据目录已存在: $DATA_DIR"
+    fi
+
+    # 兜底：如果 privilege 被改成 package，给应用用户 docker 权限
+    if [ "$(id -u)" = "0" ] && id jizhangben >/dev/null 2>&1; then
+        getent group docker >/dev/null 2>&1 && usermod -aG docker jizhangben 2>&1 && echo "已把 jizhangben 加入 docker 组"
+    fi
+} >> "$LOG_FILE" 2>&1
+exit 0

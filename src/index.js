@@ -1,0 +1,466 @@
+/**
+ * AI 玩家主程序：连接 Minecraft 服务器，监听聊天，交给 LLM 决策。
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import readline from 'node:readline';
+import { fileURLToPath } from 'node:url';
+
+import mineflayer from 'mineflayer';
+import pathfinderPkg from 'mineflayer-pathfinder';
+import collectBlockPkg from 'mineflayer-collectblock';
+import toolPkg from 'mineflayer-tool';
+import armorManager from 'mineflayer-armor-manager';
+
+import { LLM } from './llm.js';
+import { EventLog, setupEventLog, shortStatus, snapshot } from './state.js';
+import { Brain } from './brain.js';
+import { sleep, runSkill } from './skills.js';
+
+const { pathfinder, Movements } = pathfinderPkg;
+const collectblock = collectBlockPkg.plugin || collectBlockPkg;
+const toolPlugin = toolPkg.plugin || toolPkg;
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(__dirname, '..');
+
+/* ------------------------------ 配置与日志 ------------------------------ */
+
+function loadConfig() {
+  const raw = fs.readFileSync(path.join(ROOT, 'config.json'), 'utf8');
+  const cfg = JSON.parse(raw);
+  if (process.env.MC_HOST) cfg.server.host = process.env.MC_HOST;
+  if (process.env.MC_PORT) cfg.server.port = Number(process.env.MC_PORT);
+  if (process.env.MC_VERSION) cfg.server.version = process.env.MC_VERSION;
+  if (process.env.MC_USERNAME) cfg.bot.username = process.env.MC_USERNAME;
+  if (process.env.LLM_MODEL) cfg.llm.model = process.env.LLM_MODEL;
+  return cfg;
+}
+
+const LOG_DIR = path.join(ROOT, 'logs');
+fs.mkdirSync(LOG_DIR, { recursive: true });
+const LOG_FILE = path.join(LOG_DIR, `bot-${new Date().toISOString().slice(0, 10)}.log`);
+
+/** 是否被控制面板以子进程方式拉起（有 IPC 通道） */
+const toParent = (msg) => {
+  if (typeof process.send === 'function' && process.connected) {
+    try {
+      process.send(msg);
+    } catch {
+      /* ignore */
+    }
+  }
+};
+
+function log(...args) {
+  const line = args
+    .map((a) => (typeof a === 'string' ? a : JSON.stringify(a)))
+    .join(' ');
+  const stamped = `[${new Date().toLocaleTimeString('zh-CN', { hour12: false })}] ${line}`;
+  console.log(stamped);
+  try {
+    fs.appendFileSync(LOG_FILE, stamped + '\n');
+  } catch {
+    /* ignore */
+  }
+  toParent({ t: 'log', line: stamped });
+}
+
+/* ------------------------------ 运行时配置 ------------------------------ */
+
+/** 这些配置改了要重建连接才生效（由面板负责提示） */
+const CONFIG_FILE = path.join(ROOT, 'config.json');
+
+function deepSet(obj, dotted, value) {
+  const keys = dotted.split('.');
+  const last = keys.pop();
+  let cur = obj;
+  for (const k of keys) {
+    if (typeof cur[k] !== 'object' || cur[k] === null) cur[k] = {};
+    cur = cur[k];
+  }
+  cur[last] = value;
+}
+
+/** 把嵌套对象拍平成 { 'a.b': v } */
+function flatten(obj, prefix = '', out = {}) {
+  for (const [k, v] of Object.entries(obj || {})) {
+    const key = prefix ? `${prefix}.${k}` : k;
+    if (v !== null && typeof v === 'object' && !Array.isArray(v)) flatten(v, key, out);
+    else out[key] = v;
+  }
+  return out;
+}
+
+/**
+ * 应用控制面板下发的配置补丁（只改内存，config.json 由面板负责写）。
+ * 这些字段都是热生效的：llm / agent / behavior / state。
+ */
+function applyConfigLive(patch) {
+  const changed = [];
+  for (const [key, value] of Object.entries(flatten(patch))) {
+    deepSet(cfg, key, value);
+    changed.push(key);
+  }
+
+  llm.cfg = cfg.llm;
+  if (!llm.cfg.apiKey) delete llm.cfg.apiKey;
+  // API Key 是启动时解析并缓存的，改完必须重新解析，否则改了不生效
+  try {
+    llm.reloadKey();
+    log(`🔑 已应用新配置（${changed.length} 项），LLM Key: ${llm.keyHint}`);
+  } catch (err) {
+    log(`⚠️ 重新加载 LLM Key 失败: ${err.message}`);
+  }
+  if (brain) brain.cfg = cfg;
+  return changed;
+}
+
+/* -------------------------------- 主流程 -------------------------------- */
+
+const cfg = loadConfig();
+const events = new EventLog(14);
+const llm = new LLM(cfg.llm, log);
+
+let bot = null;
+let brain = null;
+/** bot 是否真的在游戏里。断开后 bot.entity 仍是旧值，不能拿它当判据 */
+let botConnected = false;
+/** 正在建立连接（还没 spawn，也还没 end） */
+let botConnecting = false;
+let reconnectDelay = cfg.bot.reconnectDelayMs;
+let shuttingDown = false;
+
+function createBot() {
+  botConnecting = true;
+  log(`🔌 连接服务器 ${cfg.server.host}:${cfg.server.port}（版本 ${cfg.server.version}），角色名 ${cfg.bot.username}`);
+
+  bot = mineflayer.createBot({
+    host: cfg.server.host,
+    port: cfg.server.port,
+    username: cfg.bot.username,
+    version: cfg.server.version,
+    auth: cfg.bot.auth || 'offline',
+    // 关掉 mineflayer 自带的报错打印：连不上服务器时它会把整个堆栈刷进日志。
+    // 下面有自己的 error 处理，输出更干净。
+    hideErrors: true,
+    checkTimeoutInterval: 60000
+  });
+
+  bot.loadPlugin(pathfinder);
+  bot.loadPlugin(collectblock);
+  bot.loadPlugin(toolPlugin);
+  bot.loadPlugin(armorManager);
+
+  brain = new Brain({ bot, llm, cfg, events, log });
+  setupEventLog(bot, events);
+
+  bot.once('spawn', () => {
+    reconnectDelay = cfg.bot.reconnectDelayMs;
+    botConnected = true;
+    botConnecting = false;
+    log(`✅ 已进入游戏！${shortStatus(bot)}`);
+    events.push('我进入了游戏');
+
+    // 寻路参数
+    const movements = new Movements(bot);
+    movements.canDig = true;
+    movements.allow1by1towers = true;
+    movements.maxDropDown = 4;
+    bot.pathfinder.setMovements(movements);
+
+    setTimeout(() => {
+      log(`   状态: 生命 ${bot.health}/20, 饥饿 ${bot.food}/20, 维度 ${bot.game.dimension}`);
+      brain.say('我上线啦，有事在聊天栏跟我说～');
+    }, 2500);
+
+    startAutoBehaviors();
+  });
+
+  bot.on('chat', (username, message) => {
+    // 先同步到控制面板（包括 bot 自己说的话），再决定要不要当成指令
+    toParent({ t: 'chat', username, message, self: username === bot.username });
+    if (username === bot.username) return;
+    events.push(`${username} 说：${message}`);
+    log(`💬 <${username}> ${message}`);
+
+    const owners = cfg.bot.owners || [];
+    if (owners.length && !owners.includes(username)) {
+      log(`   （${username} 不在 owners 白名单里，忽略）`);
+      return;
+    }
+
+    const mentionRe = new RegExp(`^\\s*@?${escapeRe(cfg.bot.username)}[:：,，]?\\s*`, 'i');
+    const mentioned = mentionRe.test(message);
+    if (cfg.bot.requireMention && !mentioned) return;
+
+    let text = message.replace(mentionRe, '').trim();
+    if (cfg.bot.chatPrefix && text.startsWith(cfg.bot.chatPrefix)) {
+      text = text.slice(cfg.bot.chatPrefix.length).trim();
+    }
+    if (!text) return;
+    brain.submit(username, text);
+  });
+
+  bot.on('whisper', (username, message) => {
+    if (username === bot.username) return;
+    log(`🤫 <${username}> 私聊我: ${message}`);
+    events.push(`${username} 私聊我：${message}`);
+    brain.submit(username, message);
+  });
+
+  bot.on('death', () => {
+    log('💀 我死了，准备重生');
+    events.push('我死了');
+    setTimeout(() => {
+      try {
+        bot.respawn();
+      } catch {
+        /* ignore */
+      }
+    }, 1200);
+  });
+
+  bot.on('kicked', (reason) => {
+    botConnected = false;
+    botConnecting = false;
+    const text = typeof reason === 'string' ? reason : JSON.stringify(reason);
+    log(`👢 被服务器踢出: ${text}`);
+    events.push('我被踢出服务器');
+  });
+
+  bot.on('error', (err) => {
+    const msg = err?.message || String(err);
+    if (/ECONNREFUSED|EHOSTUNREACH|ETIMEDOUT|ENOTFOUND/.test(msg)) {
+      log(`⚠️ 连接失败: ${msg}`);
+    } else {
+      log(`⚠️ 错误: ${msg}`);
+    }
+  });
+
+  bot.on('end', (reason) => {
+    botConnected = false;
+    botConnecting = false;
+    log(`🔌 连接结束（${reason || '未知原因'}）`);
+    if (shuttingDown) return;
+    if (reconnectPaused) {
+      log('   已暂停重连，等待服务器就绪后由控制面板恢复');
+      return;
+    }
+    const delay = reconnectDelay;
+    reconnectDelay = Math.min(reconnectDelay * 1.6, cfg.bot.maxReconnectDelayMs);
+    log(`   ${Math.round(delay / 1000)} 秒后重连…`);
+    setTimeout(() => {
+      if (!shuttingDown && !reconnectPaused) createBot();
+    }, delay);
+  });
+}
+
+function escapeRe(s) {
+  return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/* ----------------------------- 自动行为 ----------------------------- */
+
+let autoBehaviorTimer = null;
+
+function startAutoBehaviors() {
+  if (autoBehaviorTimer) clearInterval(autoBehaviorTimer);
+  autoBehaviorTimer = setInterval(async () => {
+    if (!bot?.entity) return;
+
+    // 自动吃东西
+    if (cfg.behavior.autoEat && bot.food !== undefined && bot.food < cfg.behavior.autoEatThreshold) {
+      if (brain.busy) return; // 别打断正在执行的任务
+      try {
+        const foods = bot.inventory.items().filter((i) => {
+          try {
+            return bot.registry.foodsByName?.[i.name];
+          } catch {
+            return false;
+          }
+        });
+        if (foods.length) {
+          const food = foods.sort(
+            (a, b) =>
+              (bot.registry.foodsByName[b.name]?.foodPoints || 0) -
+              (bot.registry.foodsByName[a.name]?.foodPoints || 0)
+          )[0];
+          await bot.equip(food, 'hand');
+          await bot.consume();
+          log(`🍖 自动进食: ${food.name}（饥饿 ${Math.round(bot.food)}/20）`);
+        }
+      } catch {
+        /* ignore */
+      }
+    }
+
+    // 自动反击
+    if (cfg.behavior.autoDefend && bot.health !== undefined && bot.health < 12) {
+      const threat = bot.nearestEntity(
+        (e) => e.kind === 'Hostile mobs' && e.position.distanceTo(bot.entity.position) < 5
+      );
+      if (threat && !brain.busy) {
+        try {
+          await bot.lookAt(threat.position.offset(0, (threat.height || 1.6) * 0.85, 0), true);
+          bot.attack(threat);
+          log(`⚔️ 自动反击: ${threat.name}`);
+        } catch {
+          /* ignore */
+        }
+      }
+    }
+  }, 2000);
+}
+
+/* ----------------------------- 本地控制台 ----------------------------- */
+
+function startConsole() {
+  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+  rl.on('line', (line) => {
+    const text = line.trim();
+    if (!text) return;
+    if (text === '!quit' || text === '!exit') {
+      shutdown();
+      return;
+    }
+    if (text === '!status') {
+      log(`状态: ${shortStatus(bot)} | LLM ${llm.stats()}`);
+      return;
+    }
+    if (!brain) return;
+    brain.submit('控制台', text);
+  });
+}
+
+function shutdown() {
+  shuttingDown = true;
+  log('👋 正在退出…');
+  try {
+    if (brain) brain.interrupt();
+    if (bot) {
+      brain?.say('我先下线啦，拜拜～');
+      setTimeout(() => {
+        try {
+          bot.quit();
+        } catch {
+          /* ignore */
+        }
+        process.exit(0);
+      }, 600);
+    } else {
+      process.exit(0);
+    }
+  } catch {
+    process.exit(0);
+  }
+}
+
+process.on('SIGINT', shutdown);
+process.on('SIGTERM', shutdown);
+
+/* --------------------------- 与控制面板通信 --------------------------- */
+
+/**
+ * 暂停重连：面板在关服/重启服务器前会先调用，
+ * 免得 bot 对着关掉的服务器疯狂重试、刷屏日志。
+ */
+let reconnectPaused = false;
+
+function pauseReconnect(reason) {
+  reconnectPaused = true;
+  log(`⏸  暂停重连${reason ? `（${reason}）` : ''}`);
+  try {
+    if (bot) bot.quit();
+  } catch {
+    /* ignore */
+  }
+}
+
+function resumeReconnect() {
+  reconnectPaused = false;
+  reconnectDelay = cfg.bot.reconnectDelayMs;
+
+  if (botConnected || botConnecting) {
+    log('▶️  已恢复（bot 还在连接中，无需重建）');
+    return;
+  }
+  log('▶️  恢复连接，正在重连服务器…');
+  createBot();
+}
+
+function currentState() {
+  return {
+    bot: botConnected && bot ? snapshot(bot) : { online: false },
+    busy: !!brain?.busy,
+    queue: brain?.queue?.length || 0,
+    task: brain?.currentTask || null,
+    llm: {
+      model: llm.model,
+      calls: llm.calls,
+      promptTokens: llm.promptTokens,
+      completionTokens: llm.completionTokens
+    }
+  };
+}
+
+process.on('message', async (msg) => {
+  if (!msg || typeof msg !== 'object') return;
+  try {
+    switch (msg.t) {
+      case 'cmd':
+        brain?.submit('Web控制台', String(msg.text || ''));
+        break;
+      case 'say':
+        if (msg.text && bot) bot.chat(String(msg.text).slice(0, 200));
+        break;
+      case 'interrupt':
+        brain?.interrupt();
+        break;
+      case 'clearQueue':
+        if (brain) brain.queue = [];
+        break;
+      case 'reconnect':
+        if (bot) bot.quit();
+        break;
+      case 'disconnectAndPause':
+        pauseReconnect(msg.reason);
+        break;
+      case 'resumeReconnect':
+        resumeReconnect();
+        break;
+      case 'applyConfig':
+        applyConfigLive(msg.patch || {});
+        break;
+      case 'skill': {
+        if (!bot?.entity) throw new Error('bot 还没进入游戏');
+        const ctx = { bot, cfg, events, log };
+        log(`🕹  [控制台] 手动执行 ${msg.name} ${JSON.stringify(msg.args || {})}`);
+        const out = await runSkill(ctx, msg.name, msg.args);
+        const text = typeof out === 'string' ? out : JSON.stringify(out);
+        log(`  ↳ 结果: ${text.slice(0, 220)}`);
+        toParent({ t: 'toast', level: 'ok', text: `[${msg.name}] ${text}` });
+        break;
+      }
+      default:
+        break;
+    }
+  } catch (err) {
+    log(`⚠️ 处理面板指令 ${msg.t} 失败: ${err.message}`);
+    toParent({ t: 'toast', level: 'error', text: `[${msg.t}] ${err.message}` });
+  }
+});
+
+/* ------------------------------- 启动 ------------------------------- */
+
+log('=== Minecraft AI 角色启动 ===');
+log(`模型: ${llm.model} | 日志: ${LOG_FILE}`);
+toParent({ t: 'ready' });
+
+createBot();
+
+// 每秒把状态推给面板
+setInterval(() => toParent({ t: 'state', state: currentState() }), 1000);
+
+// 只有在终端里直接跑时才开本地控制台
+if (process.stdin.isTTY) startConsole();

@@ -1,0 +1,10 @@
+appname               = gpt-sovits
+version               = 1.0.0
+display_name          = 声音工坊
+desc                  = GPT-SoVITS 语音合成工作台（Docker 容器 gptsovits-voiceui）
+platform              = x86
+source                = thirdparty
+maintainer            = mc-ai
+distributor           = mc-ai
+desktop_uidir         = ui
+desktop_applaunchname = gpt-sovits.Application

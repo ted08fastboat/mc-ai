@@ -1,0 +1,7 @@
+#!/bin/bash
+# 卸载后调用。
+# 故意不停止 docker 容器：容器是独立于这个「桌面图标外壳」的东西，
+# 卸载图标不应该把正在用的语音服务一起干掉。
+PKGVAR="${TRIM_PKGVAR:-/tmp/gpt-sovits-fpk}"
+echo "$(date '+%Y-%m-%d %H:%M:%S') 卸载完成，容器 gptsovits-voiceui 保持原状" >> "$PKGVAR/uninstall.log" 2>/dev/null
+exit 0

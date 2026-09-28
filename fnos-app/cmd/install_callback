@@ -1,0 +1,55 @@
+#!/bin/bash
+#
+# 安装完成后由飞牛应用框架调用。
+# 主要做两件事：
+#   1. 记录项目目录（用户以后想换路径，改这个文件即可）
+#   2. 兜底授权：万一应用不是以 root 运行（privilege 改成 package 的情况），
+#      尽量让应用用户也能用 docker、也能读写项目目录
+#
+PKGVAR="${TRIM_PKGVAR:-/tmp/mc-ai-fpk}"
+mkdir -p "$PKGVAR" 2>/dev/null
+
+DIR_FILE="$PKGVAR/project_dir"
+LOG_FILE="$PKGVAR/install.log"
+PROJECT_DIR="/vol1/@appshare/DeepSeekHarness/workspace/mc-ai"
+
+# 不要覆盖用户自己设过的路径
+if [ ! -s "$DIR_FILE" ]; then
+    echo "$PROJECT_DIR" > "$DIR_FILE" 2>/dev/null
+fi
+
+{
+    echo "=== $(date '+%Y-%m-%d %H:%M:%S') 安装后处理 ==="
+    echo "项目目录: $PROJECT_DIR"
+
+    if [ "$(id -u)" != "0" ]; then
+        echo "非 root 运行，跳过权限配置"
+        exit 0
+    fi
+
+    APP_USER="mc-ai"
+    if ! id "$APP_USER" >/dev/null 2>&1; then
+        echo "找不到用户 $APP_USER，跳过"
+        exit 0
+    fi
+
+    # 让应用用户能用 docker（控制 Minecraft 容器要用）
+    if getent group docker >/dev/null 2>&1; then
+        if usermod -aG docker "$APP_USER" 2>&1; then
+            echo "已把 $APP_USER 加入 docker 组"
+        else
+            echo "加入 docker 组失败（非致命）"
+        fi
+    fi
+
+    # 让应用用户能读写项目目录（config.json 等都是 600）
+    if [ -d "$PROJECT_DIR" ]; then
+        if setfacl -R -m "u:$APP_USER:rwx" "$PROJECT_DIR" 2>/dev/null; then
+            echo "已用 ACL 授权 $APP_USER 访问项目目录"
+        else
+            chmod -R a+rwX "$PROJECT_DIR" 2>/dev/null && echo "已用 chmod 授权项目目录"
+        fi
+    fi
+} >> "$LOG_FILE" 2>&1
+
+exit 0

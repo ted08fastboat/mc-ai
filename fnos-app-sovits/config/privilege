@@ -1,0 +1,8 @@
+{
+    "defaults":
+    {
+        "run-as": "root"
+    },
+    "username": "gpt-sovits",
+    "groupname": "gpt-sovits"
+}

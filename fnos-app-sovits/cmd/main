@@ -1,0 +1,121 @@
+#!/bin/bash
+#
+# 声音工坊的生命周期脚本，由飞牛应用框架调用：
+#     main start | stop | status
+#
+# 这个应用是个「外壳」：真正的服务跑在 docker 容器里（gptsovits-voiceui），
+# 这里只负责把它拉起来 / 停下去，并让应用中心的按钮有意义。
+# 桌面图标则通过 app/ui/config 里配的 8001 端口 iframe 直接嵌容器页面。
+#
+# 本地自测： TRIM_PKGVAR=/tmp/sovits-test ./cmd/main status
+
+set -u
+
+PKGVAR="${TRIM_PKGVAR:-/tmp/gpt-sovits-fpk}"
+mkdir -p "$PKGVAR" 2>/dev/null
+
+LOG_FILE="$PKGVAR/info.log"
+CONF_FILE="$PKGVAR/config"
+
+DEFAULT_CONTAINER="gptsovits-voiceui"
+DEFAULT_PORT=8001
+
+log_msg() {
+    echo "$(date '+%Y-%m-%d %H:%M:%S') - $1" >> "$LOG_FILE" 2>/dev/null
+}
+
+# 容器名 / 端口可通过 $PKGVAR/config 覆盖：两行，第一行容器名，第二行端口
+CONTAINER="$DEFAULT_CONTAINER"
+PORT="$DEFAULT_PORT"
+if [ -r "$CONF_FILE" ]; then
+    c=$(sed -n '1p' "$CONF_FILE" | tr -d '[:space:]')
+    p=$(sed -n '2p' "$CONF_FILE" | tr -d '[:space:]')
+    [ -n "$c" ] && CONTAINER="$c"
+    [ -n "$p" ] && PORT="$p"
+fi
+
+container_running() {
+    [ "$(docker inspect --format '{{.State.Running}}' "$CONTAINER" 2>/dev/null)" = "true" ]
+}
+
+container_exists() {
+    docker inspect "$CONTAINER" >/dev/null 2>&1
+}
+
+# 服务真的能用了吗（光容器 running 不够，要 HTTP 能应答）
+service_ready() {
+    curl -s -o /dev/null --max-time 4 "http://127.0.0.1:${PORT}/" 2>/dev/null
+}
+
+status() {
+    container_running || return 1
+    service_ready || return 1
+    return 0
+}
+
+start_process() {
+    if ! container_exists; then
+        log_msg "启动失败：找不到容器 $CONTAINER"
+        return 1
+    fi
+
+    if container_running; then
+        log_msg "容器 $CONTAINER 已在运行"
+    else
+        log_msg "启动容器 $CONTAINER ..."
+        if ! out=$(docker start "$CONTAINER" 2>&1); then
+            log_msg "docker start 失败: $out"
+            return 1
+        fi
+    fi
+
+    # 等 HTTP 真的能应答（模型加载可能要一会儿）
+    count=0
+    while [ "$count" -lt 120 ]; do
+        if service_ready; then
+            log_msg "服务已就绪（端口 $PORT，等待 ${count}s）"
+            return 0
+        fi
+        sleep 2
+        count=$((count + 2))
+    done
+
+    log_msg "警告：容器在跑，但端口 $PORT 在 120 秒内没有响应"
+    return 0
+}
+
+stop_process() {
+    if ! container_running; then
+        log_msg "容器 $CONTAINER 本来就没在运行"
+        return 0
+    fi
+    log_msg "停止容器 $CONTAINER ..."
+    # docker stop 会给容器打上「手动停止」标记，
+    # 所以 unless-stopped 策略不会把它又拉起来
+    if ! out=$(docker stop -t 30 "$CONTAINER" 2>&1); then
+        log_msg "docker stop 失败: $out"
+        return 1
+    fi
+    log_msg "已停止"
+    return 0
+}
+
+case "${1:-}" in
+    start)
+        start_process
+        ;;
+    stop)
+        stop_process
+        ;;
+    status)
+        if status; then
+            exit 0
+        else
+            exit 3
+        fi
+        ;;
+    *)
+        echo "用法: $0 {start|stop|status}" >&2
+        exit 1
+        ;;
+esac

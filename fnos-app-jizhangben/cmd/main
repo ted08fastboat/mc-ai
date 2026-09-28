@@ -1,0 +1,118 @@
+#!/bin/bash
+#
+# 记账本的生命周期脚本，由飞牛应用框架调用：
+#     main start | stop | status
+#
+# 这个应用是「外壳」：真正跑的是 docker 容器 jizhangben，
+# 这里负责把它拉起来 / 停下去，让应用中心的按钮有意义。
+# 桌面图标通过 app/ui/config 配的 3000 端口 iframe 直接嵌它的页面。
+#
+# 本地自测： TRIM_PKGVAR=/tmp/jzb-test ./cmd/main status
+
+set -u
+
+PKGVAR="${TRIM_PKGVAR:-/tmp/jizhangben-fpk}"
+mkdir -p "$PKGVAR" 2>/dev/null
+
+LOG_FILE="$PKGVAR/info.log"
+CONF_FILE="$PKGVAR/config"
+
+DEFAULT_CONTAINER="jizhangben"
+DEFAULT_PORT=3000
+
+log_msg() {
+    echo "$(date '+%Y-%m-%d %H:%M:%S') - $1" >> "$LOG_FILE" 2>/dev/null
+}
+
+# 容器名 / 端口可覆盖：$PKGVAR/config 两行，第一行容器名，第二行端口
+CONTAINER="$DEFAULT_CONTAINER"
+PORT="$DEFAULT_PORT"
+if [ -r "$CONF_FILE" ]; then
+    c=$(sed -n '1p' "$CONF_FILE" | tr -d '[:space:]')
+    p=$(sed -n '2p' "$CONF_FILE" | tr -d '[:space:]')
+    [ -n "$c" ] && CONTAINER="$c"
+    [ -n "$p" ] && PORT="$p"
+fi
+
+container_running() {
+    [ "$(docker inspect --format '{{.State.Running}}' "$CONTAINER" 2>/dev/null)" = "true" ]
+}
+
+container_exists() {
+    docker inspect "$CONTAINER" >/dev/null 2>&1
+}
+
+# 端口有响应才算真的可用
+service_ready() {
+    curl -s -o /dev/null --max-time 4 "http://127.0.0.1:${PORT}/" 2>/dev/null
+}
+
+status() {
+    container_running || return 1
+    service_ready || return 1
+    return 0
+}
+
+start_process() {
+    if ! container_exists; then
+        log_msg "启动失败：找不到容器 $CONTAINER（先把镜像构建好并 docker run 一次）"
+        return 1
+    fi
+
+    if container_running; then
+        log_msg "容器 $CONTAINER 已在运行"
+    else
+        log_msg "启动容器 $CONTAINER ..."
+        if ! out=$(docker start "$CONTAINER" 2>&1); then
+            log_msg "docker start 失败: $out"
+            return 1
+        fi
+    fi
+
+    count=0
+    while [ "$count" -lt 60 ]; do
+        if service_ready; then
+            log_msg "服务已就绪（端口 $PORT，等待 ${count}s）"
+            return 0
+        fi
+        sleep 2
+        count=$((count + 2))
+    done
+
+    log_msg "警告：容器在跑，但端口 $PORT 在 60 秒内没有响应"
+    return 0
+}
+
+stop_process() {
+    if ! container_running; then
+        log_msg "容器 $CONTAINER 本来就没在运行"
+        return 0
+    fi
+    log_msg "停止容器 $CONTAINER ..."
+    if ! out=$(docker stop -t 10 "$CONTAINER" 2>&1); then
+        log_msg "docker stop 失败: $out"
+        return 1
+    fi
+    log_msg "已停止"
+    return 0
+}
+
+case "${1:-}" in
+    start)
+        start_process
+        ;;
+    stop)
+        stop_process
+        ;;
+    status)
+        if status; then
+            exit 0
+        else
+            exit 3
+        fi
+        ;;
+    *)
+        echo "用法: $0 {start|stop|status}" >&2
+        exit 1
+        ;;
+esac

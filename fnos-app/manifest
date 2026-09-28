@@ -1,0 +1,10 @@
+appname               = mc-ai
+version               = 1.0.0
+display_name          = MC-AI 控制台
+desc                  = 在游戏里用自然语言指挥一个 AI 角色，并管理服务器
+platform              = x86
+source                = thirdparty
+maintainer            = mc-ai
+distributor           = mc-ai
+desktop_uidir         = ui
+desktop_applaunchname = mc-ai.Application

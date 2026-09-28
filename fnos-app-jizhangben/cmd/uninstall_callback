@@ -1,0 +1,9 @@
+#!/bin/bash
+# 卸载后：不动容器，更**绝不动账本数据库**。
+# 记账数据是用户资产，卸载一个桌面图标不该影响它。
+PKGVAR="${TRIM_PKGVAR:-/tmp/jizhangben-fpk}"
+{
+  echo "$(date '+%Y-%m-%d %H:%M:%S') 卸载完成"
+  echo "容器 jizhangben 保持原状；账本数据保留在 jizhangben-data/ 未做任何删除"
+} >> "$PKGVAR/uninstall.log" 2>/dev/null
+exit 0

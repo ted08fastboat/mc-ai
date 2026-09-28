@@ -1,0 +1,15 @@
+#!/bin/bash
+# 卸载后调用。
+# 只清理本应用自己的运行时文件，绝不动用户的项目目录（logs / config / 存档都在里面）。
+PKGVAR="${TRIM_PKGVAR:-/tmp/mc-ai-fpk}"
+LOG_FILE="$PKGVAR/uninstall.log"
+{
+    echo "=== $(date '+%Y-%m-%d %H:%M:%S') 卸载 ==="
+    if [ -f "$PKGVAR/app.pid" ]; then
+        pid=$(head -n 1 "$PKGVAR/app.pid" | tr -d '[:space:]')
+        kill -TERM -"$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null
+        rm -f "$PKGVAR/app.pid"
+    fi
+    echo "保留项目目录与配置，未做删除"
+} >> "$LOG_FILE" 2>&1
+exit 0

@@ -1,0 +1,33 @@
+#!/bin/bash
+#
+# 安装后调用：写下默认的容器名和端口，方便以后改。
+# 想换成别的容器/端口，直接编辑 $TRIM_PKGVAR/config 两行即可。
+#
+PKGVAR="${TRIM_PKGVAR:-/tmp/gpt-sovits-fpk}"
+mkdir -p "$PKGVAR" 2>/dev/null
+LOG_FILE="$PKGVAR/install.log"
+CONF_FILE="$PKGVAR/config"
+
+# 不覆盖用户改过的配置
+if [ ! -s "$CONF_FILE" ]; then
+    printf "gptsovits-voiceui\n8001\n" > "$CONF_FILE" 2>/dev/null
+fi
+
+{
+    echo "=== $(date '+%Y-%m-%d %H:%M:%S') 安装后处理 ==="
+    echo "容器: $(sed -n '1p' "$CONF_FILE" 2>/dev/null)"
+    echo "端口: $(sed -n '2p' "$CONF_FILE" 2>/dev/null)"
+
+    if docker inspect gptsovits-voiceui >/dev/null 2>&1; then
+        echo "容器存在，状态: $(docker inspect --format '{{.State.Status}}' gptsovits-voiceui 2>/dev/null)"
+    else
+        echo "警告：找不到容器 gptsovits-voiceui，桌面图标会打不开页面"
+    fi
+
+    # 兜底：万一 privilege 被改成 package，给应用用户 docker 权限
+    if [ "$(id -u)" = "0" ] && id gpt-sovits >/dev/null 2>&1; then
+        getent group docker >/dev/null 2>&1 && usermod -aG docker gpt-sovits 2>&1 && echo "已把 gpt-sovits 加入 docker 组"
+    fi
+} >> "$LOG_FILE" 2>&1
+
+exit 0
