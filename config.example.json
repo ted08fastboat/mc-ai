@@ -2,7 +2,7 @@
   "server": {
     "host": "127.0.0.1",
     "port": 25565,
-    "version": "1.21.8",
+    "version": "26.1",
     "container": "minecraft-server"
   },
   "bot": {
@@ -18,7 +18,7 @@
   },
   "llm": {
     "baseUrl": "https://api.deepseek.com",
-    "model": "deepseek-flash",
+    "model": "deepseek-v4.1-flash",
     "apiKeyFile": "",
     "apiKeyEnv": "DEEPSEEK_API_KEY",
     "temperature": 0.3,
@@ -55,6 +55,13 @@
     "token": ""
   },
   "panel": {
-    "autoStartBot": true
+    "autoStartBot": true,
+    "autoUpdate": {
+      "enabled": true,
+      "intervalHours": 24,
+      "allowIncompatible": false
+    },
+    "worldBots": {},
+    "worldResourcePacks": {}
   }
 }

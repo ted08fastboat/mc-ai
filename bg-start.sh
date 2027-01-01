@@ -10,7 +10,11 @@ if [ -f logs/ai.pid ] && kill -0 "$(cat logs/ai.pid)" 2>/dev/null; then
 fi
 
 mkdir -p logs
-export PATH="/vol1/@appcenter/deepseek-harness/bin:$PATH"
+# node 位置可能随 harness 应用升级而变，逐个探测后加入 PATH
+for _d in /vol1/@appcenter/deepseek-harness/bin /vol1/@appcenter/nodejs_v22/bin /vol1/@appcenter/nodejs_v24/bin; do
+  [ -d "$_d" ] && PATH="$_d:$PATH"
+done
+export PATH
 nohup node src/panel.js >> logs/panel.out 2>&1 &
 echo $! > logs/ai.pid
 sleep 3

@@ -3,11 +3,15 @@
 # 用法: ./start.sh
 set -euo pipefail
 
-export PATH="/vol1/@appcenter/deepseek-harness/bin:$PATH"
+# node 位置可能随 harness 应用升级而变，逐个探测后加入 PATH
+for _d in /vol1/@appcenter/deepseek-harness/bin /vol1/@appcenter/nodejs_v22/bin /vol1/@appcenter/nodejs_v24/bin; do
+  [ -d "$_d" ] && PATH="$_d:$PATH"
+done
+export PATH
 cd "$(dirname "$0")"
 
 if ! command -v node >/dev/null 2>&1; then
-  echo "找不到 node，请确认 /vol1/@appcenter/deepseek-harness/bin 在 PATH 中" >&2
+  echo "找不到 node，请确认 /vol1/@appcenter/nodejs_v22 已安装" >&2
   exit 1
 fi
 

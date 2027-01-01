@@ -39,7 +39,12 @@ function loadConfig() {
 
 const LOG_DIR = path.join(ROOT, 'logs');
 fs.mkdirSync(LOG_DIR, { recursive: true });
-const LOG_FILE = path.join(LOG_DIR, `bot-${new Date().toISOString().slice(0, 10)}.log`);
+/** 本地日期 yyyy-mm-dd（跨天自动换新日志文件） */
+function localDate(d = new Date()) {
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+const botLogFile = () => path.join(LOG_DIR, `bot-${localDate()}.log`);
 
 /** 是否被控制面板以子进程方式拉起（有 IPC 通道） */
 const toParent = (msg) => {
@@ -59,7 +64,7 @@ function log(...args) {
   const stamped = `[${new Date().toLocaleTimeString('zh-CN', { hour12: false })}] ${line}`;
   console.log(stamped);
   try {
-    fs.appendFileSync(LOG_FILE, stamped + '\n');
+    fs.appendFileSync(botLogFile(), stamped + '\n');
   } catch {
     /* ignore */
   }
@@ -454,7 +459,7 @@ process.on('message', async (msg) => {
 /* ------------------------------- 启动 ------------------------------- */
 
 log('=== Minecraft AI 角色启动 ===');
-log(`模型: ${llm.model} | 日志: ${LOG_FILE}`);
+log(`模型: ${llm.model} | 日志: ${botLogFile()}`);
 toParent({ t: 'ready' });
 
 createBot();

@@ -39,8 +39,15 @@ resolve_project_dir() {
     echo "$DEFAULT_PROJECT_DIR"
 }
 
+# 优先用 DeepSeek Harness 自带的 node；harness 应用升级/改名后该路径会消失，
+# 因此再依次回退到飞牛官方 nodejs 应用与系统路径。
+NODE_CANDIDATES="/vol1/@appcenter/nodejs_v22/bin/node /vol1/@appcenter/nodejs_v24/bin/node /usr/local/bin/node /usr/bin/node"
+
 resolve_node() {
     if [ -x "$DSH_NODE" ]; then echo "$DSH_NODE"; return; fi
+    for c in $NODE_CANDIDATES; do
+        if [ -x "$c" ]; then echo "$c"; return; fi
+    done
     if command -v node >/dev/null 2>&1; then command -v node; return; fi
     echo ""
 }
@@ -70,7 +77,7 @@ start_process() {
         return 1
     fi
     if [ -z "$NODE_BIN" ]; then
-        log_msg "启动失败：找不到 node（试过 $DSH_NODE 和 PATH）"
+        log_msg "启动失败：找不到 node（试过 $DSH_NODE、$NODE_CANDIDATES 和 PATH）"
         return 1
     fi
     if [ ! -f "$PROJECT_DIR/src/panel.js" ]; then
@@ -150,14 +157,38 @@ stop_process() {
     return 0
 }
 
+# 面板现在由 systemd 的 mc-ai.service 常驻管理（开机自启、崩溃自动拉起、
+# 日志走 journalctl）。如果系统里已有这个 unit，就把飞牛应用中心的
+# start / stop / status 委托给它，避免两套进程互相抢单实例锁。
+SYSTEMD_UNIT="mc-ai.service"
+use_systemd() {
+    command -v systemctl >/dev/null 2>&1 || return 1
+    systemctl cat "$SYSTEMD_UNIT" >/dev/null 2>&1 || return 1
+    return 0
+}
+
 case "${1:-}" in
     start)
+        if use_systemd; then
+            systemctl start "$SYSTEMD_UNIT"
+            sleep 1
+            systemctl is-active --quiet "$SYSTEMD_UNIT"
+            exit $?
+        fi
         start_process
         ;;
     stop)
+        if use_systemd; then
+            systemctl stop "$SYSTEMD_UNIT"
+            exit $?
+        fi
         stop_process
         ;;
     status)
+        if use_systemd; then
+            systemctl is-active --quiet "$SYSTEMD_UNIT"
+            exit $?
+        fi
         if status; then
             exit 0
         else

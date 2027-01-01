@@ -16,7 +16,7 @@
   body{
     margin:0;background:var(--bg);color:var(--fg);
     font:13px/1.55 ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,"Liberation Mono",monospace;
-    overflow:hidden;
+    overflow-x:hidden;overflow-y:auto;-webkit-overflow-scrolling:touch;
   }
   button,input,select,textarea{font:inherit;color:inherit}
   ::-webkit-scrollbar{width:9px;height:9px}
@@ -25,16 +25,16 @@
   ::-webkit-scrollbar-track{background:transparent}
 
   /* ---------- 布局 ---------- */
-  #app{display:flex;flex-direction:column;height:100vh}
+  #app{display:flex;flex-direction:column;height:100vh;height:100dvh;min-height:0}
   header{
     display:flex;align-items:center;gap:14px;flex-wrap:wrap;
     padding:10px 16px;background:var(--bg2);border-bottom:1px solid var(--line);
   }
   .brand{font-weight:700;font-size:14px;letter-spacing:.5px}
   .brand span{color:var(--acc)}
-  main{flex:1;display:grid;grid-template-columns:330px 1fr;gap:12px;padding:12px;overflow:hidden}
-  .col{display:flex;flex-direction:column;gap:12px;overflow:hidden;min-width:0}
-  .col.left{overflow-y:auto}
+  main{flex:1;display:grid;grid-template-columns:330px minmax(0,1fr);gap:12px;padding:12px;overflow:hidden;min-height:0}
+  .col{display:flex;flex-direction:column;gap:12px;overflow:hidden;min-width:0;min-height:0}
+  .col.left{overflow-y:auto;padding-right:2px}
 
   /* ---------- 卡片 ---------- */
   .card{background:var(--bg2);border:1px solid var(--line);border-radius:var(--radius);overflow:hidden}
@@ -76,14 +76,14 @@
   .bar.xp>i{background:linear-gradient(90deg,#3fb950,#56d364)}
 
   /* ---------- 标签页 ---------- */
-  .tabs{display:flex;gap:3px;padding:4px;background:var(--bg3);border-radius:9px;border:1px solid var(--line)}
+  .tabs{display:flex;gap:3px;padding:4px;background:var(--bg3);border-radius:9px;border:1px solid var(--line);overflow-x:auto;flex-wrap:nowrap;scrollbar-width:thin;-webkit-overflow-scrolling:touch}
   .tabs button{
-    flex:1;padding:6px 10px;background:transparent;border:0;border-radius:6px;
-    color:var(--fg2);cursor:pointer;transition:.15s;font-size:12px
+    flex:1 1 auto;min-width:max-content;padding:6px 10px;background:transparent;border:0;border-radius:6px;
+    color:var(--fg2);cursor:pointer;transition:.15s;font-size:12px;white-space:nowrap
   }
   .tabs button:hover{background:#232b35;color:var(--fg)}
   .tabs button.active{background:var(--acc);color:#06121f;font-weight:700}
-  .panel{display:none;flex:1;overflow-y:auto;min-height:0}
+  .panel{display:none;flex:1;overflow-y:auto;min-height:0;padding-right:2px}
   .panel.active{display:flex;flex-direction:column;gap:12px}
 
   /* ---------- 输入 ---------- */
@@ -156,6 +156,34 @@
   .field .lbl small{display:block;color:var(--fg3);font-size:10.5px;line-height:1.4;margin-top:1px}
   .field .lbl .rec{color:var(--warn);font-size:10px}
 
+  /* ---------- 模组 / 插件 ---------- */
+  .dropzone{
+    border:1.5px dashed #33404f;border-radius:9px;padding:18px;text-align:center;
+    cursor:pointer;transition:.15s;background:#101519;display:block
+  }
+  .dropzone:hover,.dropzone.over{border-color:var(--acc);background:#12202e;color:#9cc7ff}
+  .dropzone b{display:block;font-size:13px;margin-bottom:3px}
+  .prog{display:none;height:5px;background:#0b0e12;border-radius:3px;margin-top:11px;overflow:hidden;border:1px solid var(--line)}
+  .prog.on{display:block}
+  .prog>i{display:block;height:100%;width:0;background:var(--acc);transition:width .15s}
+  .moditem{display:flex;align-items:center;gap:10px;padding:8px 10px;border-bottom:1px solid rgba(38,46,56,.6)}
+  .moditem:last-child{border-bottom:0}
+  .moditem.off .nm{color:var(--fg3)}
+  .moditem .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .moditem .meta{color:var(--fg3);font-size:11px;white-space:nowrap}
+  .note{padding:9px 11px;border-radius:8px;background:#2a2113;border:1px solid #4d3d1a;color:#e3b341;font-size:11.5px;line-height:1.65}
+  .note.acc{background:#0f1e2e;border-color:#1d3a5c;color:#9cc7ff}
+  .note.err{background:#2a1416;border-color:#5c2020;color:#ff9d95}
+  .hit{display:flex;gap:9px;align-items:flex-start;padding:9px;border:1px solid var(--line);border-radius:8px;margin-top:7px;background:#12171d}
+  .hit img{width:32px;height:32px;border-radius:6px;background:#0b0e12;flex:0 0 auto}
+  .hit .info{flex:1;min-width:0}
+  .hit .t{font-weight:600}
+  .hit .d{color:var(--fg2);font-size:11.5px;margin:2px 0 5px;line-height:1.5}
+  .hintbar{
+    display:flex;align-items:center;gap:10px;justify-content:space-between;flex-wrap:wrap;
+    padding:9px 12px;border-top:1px solid var(--line);color:var(--fg2);font-size:11.5px;background:var(--bg3)
+  }
+
   /* ---------- Toast ---------- */
   #toasts{position:fixed;right:16px;bottom:16px;display:flex;flex-direction:column;gap:8px;z-index:99;max-width:420px}
   .toast{
@@ -168,8 +196,31 @@
   @keyframes in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
 
   @media (max-width:900px){
-    main{grid-template-columns:1fr;overflow-y:auto}
-    .col.left{overflow:visible}
+    body{overflow-y:auto}
+    #app{height:auto;min-height:100vh;min-height:100dvh}
+    header{padding:8px 10px;gap:6px}
+    .brand{font-size:13px}
+    header .pill{font-size:10.5px;padding:2px 6px}
+    main{display:flex;flex-direction:column;overflow:visible;padding:8px;gap:10px}
+    .col{overflow:visible;min-height:0}
+    .col.left{overflow:visible;padding-right:0}
+    .tabs{width:100%;overflow-x:auto;flex-wrap:nowrap}
+    .tabs button{flex:0 0 auto}
+    .panel{overflow:visible;flex:none;min-height:0;padding-right:0}
+    .panel.active{display:flex}
+    .field{grid-template-columns:1fr;gap:5px}
+    .card>h3{flex-wrap:wrap;gap:6px}
+    #chatlog{min-height:180px;max-height:45vh}
+    #log{height:50vh;max-height:60vh}
+    .inputbar{flex-wrap:wrap}
+    .inputbar input{flex:1 1 180px}
+    .moditem{flex-wrap:wrap}
+    .hintbar{gap:6px}
+  }
+  @media (max-width:600px){
+    main{padding:6px;gap:8px}
+    .grid2{grid-template-columns:1fr}
+    .dropzone{padding:14px}
   }
 </style>
 </head>
@@ -231,6 +282,8 @@
       <div class="tabs">
         <button data-tab="console" class="active">💬 控制台</button>
         <button data-tab="skills">🕹 技能</button>
+        <button data-tab="addons">🧩 模组</button>
+        <button data-tab="worlds">🗂 存档</button>
         <button data-tab="system">🖥 系统</button>
         <button data-tab="settings">⚙️ 高级设置</button>
         <button data-tab="log">📜 日志</button>
@@ -280,6 +333,87 @@
         </div>
       </div>
 
+      <!-- 模组 -->
+      <div class="panel" id="tab-addons">
+        <div class="card">
+          <h3>服务端类型 <span class="pill" id="ad-badge">读取中…</span></h3>
+          <div class="body" style="display:flex;flex-direction:column;gap:10px">
+            <div class="grid2">
+              <div class="kv"><span class="k">类型</span><span class="v" id="ad-type">—</span></div>
+              <div class="kv"><span class="k">游戏版本</span><span class="v" id="ad-ver">—</span></div>
+              <div class="kv"><span class="k">安装目录</span><span class="v" id="ad-dir">—</span></div>
+              <div class="kv"><span class="k">已装插件/模组</span><span class="v" id="ad-count">—</span></div>
+            </div>
+            <div id="ad-why" class="note" style="display:none"></div>
+            <div class="row" id="ad-switch" style="flex-wrap:wrap"></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>安装 <span class="dim">拖 jar 上传，或从 Modrinth 在线装</span></h3>
+          <div class="body" style="display:flex;flex-direction:column;gap:10px">
+            <div class="dropzone" id="ad-drop">
+              <b>把 .jar 拖到这里</b>
+              <div class="dim">或点击选择文件（支持多选）</div>
+              <div class="prog" id="ad-prog"><i></i></div>
+            </div>
+            <input type="file" id="ad-file" accept=".jar" multiple hidden>
+            <div class="row">
+              <input type="text" id="ad-q" placeholder="Modrinth 搜索，如 luckperms / essentials / viaversion（回车即搜）">
+              <button class="btn primary" id="ad-search-btn">🔍 搜索</button>
+            </div>
+            <div id="ad-results"></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>已安装 <span class="dim" id="ad-list-hint"></span>
+            <button class="btn sm" id="ad-refresh">↺ 刷新</button>
+          </h3>
+          <div class="body tight"><div id="ad-list"><div class="dim" style="padding:4px">加载中…</div></div></div>
+          <div class="hintbar">
+            <span>增删 / 启停之后要重启服务器才会生效</span>
+            <button class="btn sm primary" id="ad-restart">♻️ 重启服务器</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 存档 -->
+      <div class="panel" id="tab-worlds">
+        <div class="card">
+          <h3>存档管理 <span class="pill" id="wd-badge">读取中…</span></h3>
+          <div class="body" style="display:flex;flex-direction:column;gap:10px">
+            <div class="grid2">
+              <div class="kv"><span class="k">当前存档</span><span class="v" id="wd-current">—</span></div>
+              <div class="kv"><span class="k">世界 / 备份</span><span class="v" id="wd-count">—</span></div>
+            </div>
+            <div class="row">
+              <input type="text" id="wd-new" placeholder="新存档名，如：生存二周目 / test" autocomplete="off">
+              <button class="btn primary" id="wd-create">＋ 新建并切换</button>
+            </div>
+            <div class="note acc">
+              切换 / 新建 / 恢复备份 / 重命名当前存档 都会<b>重启服务器</b>（先存盘再停），玩家会掉线约 30~90 秒；备份不会停服。
+              恢复备份时同名旧世界会移到 <code>/data/world-backups/trash</code>。<br>
+              🤖 每个存档可单独绑定机器人：<b>已绑定</b>的存档在切换或启动服务器时会自动拉起 AI 机器人，<b>未绑定</b>则不会。
+            </div>
+            <div class="row" style="justify-content:space-between">
+              <span class="dim" id="wd-busy" style="font-size:11.5px"></span>
+              <button class="btn sm" id="wd-refresh">↺ 刷新</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>世界存档 <span class="dim" id="wd-list-hint"></span></h3>
+          <div class="body tight"><div id="wd-list"><div class="dim" style="padding:4px">加载中…</div></div></div>
+        </div>
+
+        <div class="card">
+          <h3>备份 <span class="dim">tar.gz，保存在 /data/world-backups</span></h3>
+          <div class="body tight"><div id="wd-backups"><div class="dim" style="padding:4px">加载中…</div></div></div>
+        </div>
+      </div>
+
       <!-- 系统 -->
       <div class="panel" id="tab-system">
         <div class="card">
@@ -306,6 +440,32 @@
         </div>
 
         <div class="card">
+          <h3>🔄 服务端更新 <span class="pill" id="up-badge">—</span></h3>
+          <div class="body" style="display:flex;flex-direction:column;gap:10px">
+            <div class="grid2">
+              <div class="kv"><span class="k">当前版本</span><span class="v" id="up-cur">—</span></div>
+              <div class="kv"><span class="k">最新正式版</span><span class="v" id="up-latest">—</span></div>
+              <div class="kv"><span class="k">bot 最高支持</span><span class="v" id="up-bot">—</span></div>
+              <div class="kv"><span class="k">最新版兼容性</span><span class="v" id="up-compat">—</span></div>
+              <div class="kv"><span class="k">自动更新</span><span class="v" id="up-auto">—</span></div>
+              <div class="kv"><span class="k">上次检查</span><span class="v" id="up-checked">—</span></div>
+            </div>
+            <div id="up-msg" class="note" style="display:none"></div>
+            <div class="row" style="flex-wrap:wrap">
+              <select id="up-ver" style="flex:1;min-width:180px"></select>
+              <button class="btn" id="up-check">🔍 检查更新</button>
+              <button class="btn primary" id="up-run">🚀 更新到所选</button>
+            </div>
+            <div class="dim" id="up-last" style="font-size:11.5px"></div>
+            <div class="note" id="up-note" style="display:none"></div>
+            <div class="dim" style="font-size:11.5px">
+              自动更新只会在 bot 能连上目标版本时升级（mineflayer 原生支持，或服务端装了 ViaFabric+ViaBackwards 协议桥）。
+              更新流程：暂停 bot → 存盘停服 → 备份当前存档 → 同步 Via 模组（如有）→ 按原配置重建容器（改 VERSION）→ 等待就绪；失败自动回滚容器与存档。
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
           <h3>AI 角色进程 <span class="pill" id="bot-badge">—</span></h3>
           <div class="body" style="display:flex;flex-direction:column;gap:11px">
             <div class="grid2">
@@ -323,6 +483,22 @@
               重启 bot = 结束当前进程再拉一个新的（会重新连服务器、重新载入 <code>config.json</code>）。
               崩溃会自动重启，最多连续 5 次。
             </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>玩家权限（OP） <span class="pill" id="pl-badge">—</span></h3>
+          <div class="body" style="display:flex;flex-direction:column;gap:10px">
+            <div class="row">
+              <input type="text" id="pl-name" placeholder="玩家名（区分大小写，如 xiao_ple）" autocomplete="off">
+              <button class="btn primary" id="pl-op">🛡 赋予管理员</button>
+            </div>
+            <div class="dim" style="font-size:11.5px">
+              管理员权限等级 4（可执行 /op、/give、/tp 等全部指令），立即生效并写入 ops.json；离线模式下名字必须和进服时完全一致。
+            </div>
+            <div><div class="dim" style="margin-bottom:4px">当前管理员</div><div id="pl-list"><div class="dim" style="padding:4px">加载中…</div></div></div>
+            <div><div class="dim" style="margin-bottom:4px">在线玩家（点一下填入）</div><div class="chips" id="pl-online"><span class="dim">—</span></div></div>
+            <div class="row" style="justify-content:flex-end"><button class="btn sm" id="pl-refresh">↺ 刷新</button></div>
           </div>
         </div>
 
@@ -661,7 +837,7 @@ $('#sk-run').addEventListener('click', () => {
 /* ============================ 渲染：设置 ============================ */
 const SETTINGS = [
   { g:'🤖 模型 (LLM)', open:true, f:[
-    { p:'llm.model', l:'模型', t:'select', o:['deepseek-flash','deepseek-v4-pro'], h:'flash 约1.3秒/步；v4-pro 更聪明但约3.3秒/步' },
+    { p:'llm.model', l:'模型', t:'model', h:'自动检测接口可用模型；也可直接输入模型 id' },
     { p:'llm.baseUrl', l:'API 地址', t:'text', h:'OpenAI 兼容接口' },
     { p:'llm.apiKey', l:'API Key', t:'password', h:'留空 = 继续用凭证文件里的 key' },
     { p:'llm.temperature', l:'温度', t:'number', step:0.1, min:0, max:2, h:'越低越稳定，游戏里建议 0.2–0.5' },
@@ -697,6 +873,11 @@ const SETTINGS = [
     { p:'state.scanRadius', l:'方块扫描半径', t:'number', min:4 },
     { p:'state.scanBlocks', l:'扫描的方块类型', t:'list', h:'写进给模型的状态里，逗号分隔' },
     { p:'state.maxInventoryLines', l:'背包最多显示条数', t:'number', min:4 },
+  ]},
+  { g:'🔄 服务端自动更新', f:[
+    { p:'panel.autoUpdate.enabled', l:'启用自动更新', t:'bool', h:'定时检查并自动更新到 bot 能连的正式版（含 Via 桥接）' },
+    { p:'panel.autoUpdate.intervalHours', l:'检查间隔（小时）', t:'number', min:1, h:'每隔多少小时检查一次 Mojang 正式版' },
+    { p:'panel.autoUpdate.allowIncompatible', l:'允许自动更新到 bot 不支持的版本', t:'bool', h:'⚠️ 打开后 bot 可能连不上，除非服务端有协议桥模组' },
   ]},
   { g:'🖥 Web 控制台', f:[
     { p:'web.port', l:'端口', t:'number', rec:true },
@@ -741,6 +922,33 @@ function renderSettings() {
           input.appendChild(op);
         }
         row.appendChild(input);
+      } else if (f.t === 'model') {
+        const cell = el('div');
+        cell.style.cssText = 'display:flex;flex-direction:column;gap:6px;min-width:0';
+        const line = el('div', 'row');
+        line.style.gap = '6px';
+        input = el('input');
+        input.type = 'text';
+        input.value = cur ?? '';
+        input.placeholder = '例如 deepseek-v4.1-flash';
+        input.setAttribute('list', 'mc-model-list');
+        input.autocomplete = 'off';
+        input.style.flex = '1';
+        const btn = el('button', 'btn sm', '🔍 检测模型');
+        btn.type = 'button';
+        btn.id = 'btn-detect-models';
+        btn.addEventListener('click', () => detectModels({ force: true, fromForm: true }));
+        line.appendChild(input);
+        line.appendChild(btn);
+        const dl = el('datalist');
+        dl.id = 'mc-model-list';
+        const status = el('div', 'dim');
+        status.id = 'model-status';
+        status.style.fontSize = '11px';
+        cell.appendChild(line);
+        cell.appendChild(dl);
+        cell.appendChild(status);
+        row.appendChild(cell);
       } else {
         input = el('input');
         input.type = f.t === 'list' ? 'text' : f.t;
@@ -759,6 +967,7 @@ function renderSettings() {
     d.appendChild(inner);
     box.appendChild(d);
   }
+  ensureModelsDetected();
 }
 
 $('#btn-save').addEventListener('click', () => {
@@ -774,6 +983,8 @@ $('#btn-save').addEventListener('click', () => {
     if (t === 'password' && v === '') { setPath(patch, p, ''); return; }
     setPath(patch, p, v);
   });
+  modelsState.fetchedAt = 0;
+  modelsState.error = null;
   send({ type: 'setConfig', config: patch });
   $('#save-status').textContent = '已提交…';
   setTimeout(() => { $('#save-status').textContent = ''; }, 4000);
@@ -781,11 +992,819 @@ $('#btn-save').addEventListener('click', () => {
 
 $('#btn-reload').addEventListener('click', () => send({ type: 'getConfig' }));
 
+/* ============================ 模组 / 插件 ============================ */
+const apiUrl = (p) => `/api/addons${p}${TOKEN ? (p.includes('?') ? '&' : '?') + 'token=' + encodeURIComponent(TOKEN) : ''}`;
+
+async function apiGet(p) {
+  const r = await fetch(apiUrl(p), { headers: { Accept: 'application/json' } });
+  const j = await r.json().catch(() => ({ ok: false, error: 'HTTP ' + r.status }));
+  if (!j.ok) throw new Error(j.error || '请求失败');
+  return j;
+}
+async function apiPost(p, body) {
+  const r = await fetch(apiUrl(p), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body || {})
+  });
+  const j = await r.json().catch(() => ({ ok: false, error: 'HTTP ' + r.status }));
+  if (!j.ok) throw new Error(j.error || '请求失败');
+  return j;
+}
+
+const fmtBytes = (n) => (!n && n !== 0) ? '—' : n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KB' : (n / 1048576).toFixed(1) + ' MB';
+const fmtTime = (ms) => {
+  if (!ms) return '';
+  const d = new Date(ms);
+  return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+};
+
+const TYPE_BTN = {
+  PAPER: '换成 Paper（插件 · 客户端不用改）',
+  SPIGOT: '换成 Spigot（插件）',
+  FABRIC: '换成 Fabric（模组 · 客户端要装同样 mod）',
+  NEOFORGE: '换成 NeoForge（模组）',
+  FORGE: '换成 Forge（模组）'
+};
+
+let addonInfo = null;
+let addonBusy = false;
+
+async function loadAddons(showErr = true) {
+  if (addonBusy) return;
+  addonBusy = true;
+  try {
+    const d = await apiGet('');
+    addonInfo = d.info || {};
+    renderAddonHeader(d);
+    renderAddonList(d.entries || []);
+  } catch (err) {
+    if (showErr) toast('读取模组信息失败：' + err.message, 'err');
+    setBadge('ad-badge', ['读取失败', 'err']);
+  } finally {
+    addonBusy = false;
+  }
+}
+
+function renderAddonHeader(d) {
+  const i = d.info || {};
+  if (!i.exists) setBadge('ad-badge', ['容器不存在', 'err']);
+  else if (!i.canInstall) setBadge('ad-badge', ['原版 · 不能装 jar', 'warn']);
+  else setBadge('ad-badge', [i.running ? '运行中' : '已停止', i.running ? 'ok' : '']);
+
+  $('#ad-type').textContent = i.typeLabel || '—';
+  $('#ad-ver').textContent = i.version || '—';
+  $('#ad-dir').textContent = i.dir ? i.dir + '/' : '—';
+  $('#ad-count').textContent = d.counts ? `${d.counts.enabled} 启用 / 共 ${d.counts.total}` : '—';
+
+  const why = $('#ad-why');
+  if (i.exists && !i.canInstall) {
+    why.style.display = '';
+    why.className = 'note';
+    why.innerHTML =
+      `<b>当前是原版（Vanilla）服务端，本质上不能加载任何 jar。</b><br>` +
+      `插件要放进 <code>plugins/</code>、模组要放进 <code>mods/</code>，而原版根本没有这两个目录，` +
+      `所以先把服务端换成支持 jar 的类型（世界存档在 <code>/data</code>，换类型不会丢）：<br>` +
+      `· <b>Paper</b>：跑插件（权限、经济、保护、小游戏…），协议跟原版完全一致，` +
+      `<b>你和 AI 的客户端都不用改</b>，最省事。<br>` +
+      `· <b>Fabric / NeoForge</b>：跑模组（加方块物品、改玩法），但<b>每个进服的人都要装同一套模组</b>。`;
+  } else {
+    why.style.display = 'none';
+  }
+
+  const sw = $('#ad-switch');
+  sw.innerHTML = '';
+  if (!i.exists) return;
+  const alts = i.canInstall ? (i.alternates || []) : ['PAPER', 'FABRIC'];
+  for (const t of alts) {
+    const b = el('button', 'btn ' + (!i.canInstall && t === 'PAPER' ? 'primary' : ''), TYPE_BTN[t] || ('换成 ' + t));
+    b.addEventListener('click', () => switchLoader(t));
+    sw.appendChild(b);
+  }
+}
+
+function renderAddonList(entries) {
+  const box = $('#ad-list');
+  $('#ad-list-hint').textContent = entries.length ? `${entries.length} 个` : '';
+  if (!entries.length) {
+    box.innerHTML = `<div class="dim" style="padding:6px">${addonInfo?.canInstall ? '还没装任何插件 / 模组' : '原版服务端没有插件目录'}</div>`;
+    return;
+  }
+  box.innerHTML = '';
+  for (const e of entries) {
+    const row = el('div', 'moditem' + (e.enabled ? '' : ' off'));
+    row.innerHTML =
+      `<span class="nm" title="${esc(e.name)}">${esc(e.name)}${e.enabled ? '' : ' <span class="pill warn">已禁用</span>'}</span>` +
+      `<span class="meta">${esc(e.sizeText)}${e.mtime ? ' · ' + fmtTime(e.mtime) : ''}</span>`;
+    const b1 = el('button', 'btn sm', e.enabled ? '禁用' : '启用');
+    b1.addEventListener('click', () => toggleAddon(e.file, !e.enabled, b1));
+    const b2 = el('button', 'btn sm danger', '删除');
+    b2.addEventListener('click', () => removeAddon(e.file));
+    row.appendChild(b1);
+    row.appendChild(b2);
+    box.appendChild(row);
+  }
+}
+
+async function toggleAddon(file, enabled, btn) {
+  btn.disabled = true;
+  try {
+    const r = await apiPost('/toggle', { file, enabled });
+    toast(r.message, 'ok');
+    await loadAddons(false);
+  } catch (e) {
+    toast(e.message, 'err');
+    btn.disabled = false;
+  }
+}
+
+async function removeAddon(file) {
+  if (!confirm(`删除 ${file}？\n\n只是把文件从服务器上删掉，重启服务器后生效。`)) return;
+  try {
+    const r = await apiPost('/delete', { file });
+    toast(r.message, 'ok');
+    await loadAddons(false);
+  } catch (e) {
+    toast(e.message, 'err');
+  }
+}
+
+async function switchLoader(type) {
+  const ok = confirm(
+    `把服务端换成 ${type}？\n\n` +
+      `· 会先保存存档并停服，然后按原配置重建容器（旧容器改名留作备份，可回滚）\n` +
+      `· 世界、玩家数据都在 /data 里，不会丢\n` +
+      `· 首次启动要下载 ${type} 服务端 jar，大概 1~3 分钟，期间服务器不可用\n\n继续？`
+  );
+  if (!ok) return;
+  toast(`正在切换到 ${type}，请看日志…`, 'info');
+  try {
+    const r = await apiPost('/switch', { type });
+    toast(r.message || '已切换', 'ok');
+    addLog(`[${new Date().toLocaleTimeString('zh-CN', { hour12: false })}] 🧩 ${r.message || '已切换'}`);
+    setTimeout(() => loadAddons(false), 1500);
+  } catch (e) {
+    toast('切换失败：' + e.message, 'err');
+  }
+}
+
+/* --- 上传 --- */
+const dropBox = $('#ad-drop');
+const fileInput = $('#ad-file');
+const canInstall = () => !addonInfo || addonInfo.canInstall;
+
+dropBox.addEventListener('click', () => {
+  if (!canInstall()) return toast('先把服务端换成 Paper 或 Fabric，原版装不了 jar', 'warn');
+  fileInput.click();
+});
+dropBox.addEventListener('dragover', (e) => { e.preventDefault(); dropBox.classList.add('over'); });
+dropBox.addEventListener('dragleave', () => dropBox.classList.remove('over'));
+dropBox.addEventListener('drop', (e) => {
+  e.preventDefault();
+  dropBox.classList.remove('over');
+  handleFiles(e.dataTransfer.files);
+});
+fileInput.addEventListener('change', () => { handleFiles(fileInput.files); fileInput.value = ''; });
+
+async function handleFiles(files) {
+  const list = [...(files || [])].filter((f) => /\.jar$/i.test(f.name));
+  if (!list.length) return toast('只支持 .jar 文件', 'warn');
+  if (!canInstall()) return toast('先把服务端换成 Paper 或 Fabric，原版装不了 jar', 'warn');
+  for (let k = 0; k < list.length; k++) await uploadOne(list[k], k + 1, list.length);
+  await loadAddons(false);
+}
+
+function uploadOne(file, idx, total) {
+  return new Promise((resolve) => {
+    const prog = $('#ad-prog');
+    const bar = prog.querySelector('i');
+    prog.title = `${file.name}（${idx}/${total}）`;
+    prog.classList.add('on');
+    bar.style.width = '0%';
+
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', apiUrl('/upload?name=' + encodeURIComponent(file.name)));
+    xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+    xhr.upload.onprogress = (ev) => {
+      if (ev.lengthComputable) bar.style.width = Math.round((ev.loaded / ev.total) * 100) + '%';
+    };
+    xhr.onload = () => {
+      let j = {};
+      try { j = JSON.parse(xhr.responseText); } catch { /* ignore */ }
+      if (xhr.status === 200 && j.ok) toast(j.message || `已上传 ${file.name}`, 'ok');
+      else toast(j.error || `上传 ${file.name} 失败（HTTP ${xhr.status}）`, 'err');
+      resolve();
+    };
+    xhr.onerror = () => { toast(`上传 ${file.name} 失败（网络错误）`, 'err'); resolve(); };
+    xhr.onloadend = () => {
+      bar.style.width = '100%';
+      setTimeout(() => { prog.classList.remove('on'); bar.style.width = '0%'; }, 500);
+    };
+    xhr.send(file);
+  });
+}
+
+/* --- Modrinth 在线安装 --- */
+async function doSearch() {
+  const q = $('#ad-q').value.trim();
+  if (!q) return;
+  if (!canInstall()) return toast('先把服务端换成 Paper 或 Fabric 再搜索安装', 'warn');
+  const box = $('#ad-results');
+  box.innerHTML = '<div class="dim" style="padding:4px">搜索中…</div>';
+  try {
+    const r = await apiPost('/search', { query: q });
+    if (!r.hits.length) {
+      box.innerHTML = '<div class="dim" style="padding:4px">没搜到，换个关键词试试</div>';
+      return;
+    }
+    box.innerHTML = '';
+    for (const h of r.hits) {
+      const d = el('div', 'hit');
+      d.innerHTML =
+        (h.icon
+          ? `<img src="${esc(h.icon)}" alt="" loading="lazy" referrerpolicy="no-referrer">`
+          : '<div style="width:32px;height:32px;border-radius:6px;background:#0b0e12;flex:0 0 auto"></div>') +
+        `<div class="info"><div class="t">${esc(h.title)}</div>` +
+        `<div class="d">${esc(cut(h.description, 150))}</div>` +
+        `<div class="meta dim">${esc(h.author)} · ⬇ ${fmtNum(h.downloads)}` +
+        `${(h.categories || []).length ? ' · ' + esc(h.categories.join('/')) : ''}</div></div>`;
+      const b = el('button', 'btn sm primary', '安装');
+      b.addEventListener('click', () => installHit(h, b));
+      d.appendChild(b);
+      box.appendChild(d);
+    }
+  } catch (e) {
+    box.innerHTML = '';
+    toast('搜索失败：' + e.message, 'err');
+  }
+}
+
+async function installHit(h, btn) {
+  const old = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = '下载中…';
+  try {
+    const r = await apiPost('/install', { id: h.id });
+    toast(r.message || `已安装 ${h.title}`, 'ok');
+    await loadAddons(false);
+  } catch (e) {
+    toast('安装失败：' + e.message, 'err');
+  }
+  btn.disabled = false;
+  btn.textContent = old;
+}
+
+$('#ad-search-btn').addEventListener('click', doSearch);
+$('#ad-q').addEventListener('keydown', (e) => { if (e.key === 'Enter') doSearch(); });
+$('#ad-refresh').addEventListener('click', () => loadAddons());
+$('#ad-restart').addEventListener('click', () => {
+  if (!confirm('重启 Minecraft 服务器，让插件 / 模组改动生效？\n\n期间所有玩家会掉线，大约 30~90 秒。')) return;
+  send({ type: 'serverRestart' });
+  toast('已下发重启指令，进展见日志', 'info');
+});
+
+/* ============================ 模型自动检测 ============================ */
+const modelApi = (p) => `/api/models${p}${TOKEN ? (p.includes('?') ? '&' : '?') + 'token=' + encodeURIComponent(TOKEN) : ''}`;
+async function modelPost(body) {
+  const r = await fetch(modelApi(''), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body || {})
+  });
+  const j = await r.json().catch(() => ({ ok: false, error: 'HTTP ' + r.status }));
+  if (!j.ok) throw new Error(j.error || '请求失败');
+  return j;
+}
+
+const modelsState = { list: [], count: 0, fetchedAt: 0, loading: false, error: null, baseUrl: '', current: '' };
+
+function fillModelDatalist() {
+  const dl = document.querySelector('#mc-model-list');
+  if (dl) {
+    dl.innerHTML = (modelsState.list || [])
+      .map((m) => `<option value="${esc(m.id)}">${esc(m.owned_by || '')}</option>`)
+      .join('');
+  }
+  const st = document.querySelector('#model-status');
+  if (!st) return;
+  if (modelsState.loading) {
+    st.style.color = '';
+    st.textContent = '正在检测可用模型…';
+    return;
+  }
+  if (modelsState.error) {
+    st.style.color = 'var(--warn)';
+    st.textContent = '检测失败：' + modelsState.error;
+    return;
+  }
+  if (!modelsState.fetchedAt) {
+    st.style.color = '';
+    st.textContent = '';
+    return;
+  }
+  st.style.color = '';
+  const cur = getPath(cfg, 'llm.model') || '';
+  const inList = !cur || modelsState.list.some((m) => m.id === cur);
+  st.textContent =
+    `已检测到 ${modelsState.count} 个模型（${modelsState.baseUrl}）` +
+    (!inList ? ` · ⚠️ 当前模型 ${cur} 不在检测结果里，请重新选择` : '');
+}
+
+async function detectModels({ force = false, fromForm = false, silent = false } = {}) {
+  if (modelsState.loading) return;
+  modelsState.loading = true;
+  modelsState.error = null;
+  fillModelDatalist();
+  try {
+    const body = { force };
+    if (fromForm) {
+      const baseEl = document.querySelector('#settings [data-path="llm.baseUrl"]');
+      const keyEl = document.querySelector('#settings [data-path="llm.apiKey"]');
+      if (baseEl && baseEl.value.trim()) body.baseUrl = baseEl.value.trim();
+      if (keyEl && keyEl.value.trim() && keyEl.value !== MASK) body.apiKey = keyEl.value.trim();
+    }
+    const r = await modelPost(body);
+    modelsState.list = r.models || [];
+    modelsState.count = r.count || modelsState.list.length;
+    modelsState.fetchedAt = r.detectedAt || Date.now();
+    modelsState.baseUrl = r.baseUrl || '';
+    modelsState.error = null;
+  } catch (e) {
+    modelsState.list = [];
+    modelsState.count = 0;
+    modelsState.fetchedAt = 0;
+    modelsState.error = e.message;
+    if (!silent) toast('检测模型失败：' + e.message, 'err');
+  } finally {
+    modelsState.loading = false;
+    fillModelDatalist();
+  }
+}
+
+function ensureModelsDetected() {
+  const base = getPath(cfg, 'llm.baseUrl') || '';
+  if (!modelsState.fetchedAt || modelsState.baseUrl !== base) {
+    detectModels({ silent: true });
+  } else {
+    fillModelDatalist();
+  }
+}
+
+/* ============================ 玩家权限（OP） ============================ */
+const playersApi = (p) => `/api/players${p}${TOKEN ? (p.includes('?') ? '&' : '?') + 'token=' + encodeURIComponent(TOKEN) : ''}`;
+async function playersGet(p) {
+  const r = await fetch(playersApi(p), { headers: { Accept: 'application/json' } });
+  const j = await r.json().catch(() => ({ ok: false, error: 'HTTP ' + r.status }));
+  if (!j.ok) throw new Error(j.error || '请求失败');
+  return j;
+}
+async function playersPost(p, body) {
+  const r = await fetch(playersApi(p), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body || {})
+  });
+  const j = await r.json().catch(() => ({ ok: false, error: 'HTTP ' + r.status }));
+  if (!j.ok) throw new Error(j.error || '请求失败');
+  return j;
+}
+
+let playersBusy = false;
+
+function renderPlayers(d) {
+  if (!d) return;
+  const box = $('#pl-list');
+  const onBox = $('#pl-online');
+  if (!d.exists) {
+    setBadge('pl-badge', ['容器不存在', 'err']);
+    box.innerHTML = '<div class="dim" style="padding:4px">—</div>';
+    onBox.innerHTML = '<span class="dim">—</span>';
+    return;
+  }
+  const ops = d.ops || [];
+  setBadge('pl-badge', [d.running ? `${ops.length} 位管理员` : '服务器未运行', d.running ? 'ok' : 'warn']);
+  if (!ops.length) {
+    box.innerHTML = '<div class="dim" style="padding:4px">还没有管理员</div>';
+  } else {
+    box.innerHTML = '';
+    for (const o of ops) {
+      const row = el('div', 'moditem');
+      row.innerHTML =
+        `<span class="nm">${esc(o.name)}${o.online ? ' <span class="pill ok">在线</span>' : ''}</span>` +
+        `<span class="meta">等级 ${esc(o.level ?? 4)}</span>`;
+      const b = el('button', 'btn sm danger', '取消权限');
+      b.addEventListener('click', () => {
+        if (confirm(`取消 ${o.name} 的管理员权限？`)) {
+          runPlayerOp('正在取消权限…', () => playersPost('/deop', { name: o.name }));
+        }
+      });
+      row.appendChild(b);
+      box.appendChild(row);
+    }
+  }
+  const names = d.players?.names || [];
+  onBox.innerHTML = names.length
+    ? names.map((n) => `<span class="chip" data-pl-name="${esc(n)}" style="cursor:pointer">${esc(n)}</span>`).join('')
+    : '<span class="dim">无</span>';
+  onBox.querySelectorAll('[data-pl-name]').forEach((c) =>
+    c.addEventListener('click', () => { $('#pl-name').value = c.dataset.plName; })
+  );
+}
+
+async function loadPlayers(showErr = true) {
+  try {
+    const d = await playersGet('');
+    renderPlayers(d);
+  } catch (e) {
+    if (showErr) toast('读取玩家权限失败：' + e.message, 'err');
+    setBadge('pl-badge', ['读取失败', 'err']);
+  }
+}
+
+async function runPlayerOp(text, fn) {
+  if (playersBusy) return toast('上一个玩家权限操作还在进行，请稍候', 'warn');
+  playersBusy = true;
+  setBadge('pl-badge', [text, 'warn']);
+  try {
+    const r = await fn();
+    toast(r.message || '操作完成', 'ok');
+    addLog(`[${new Date().toLocaleTimeString('zh-CN', { hour12: false })}] 🛡 ${r.message || '玩家权限已更新'}`);
+  } catch (e) {
+    toast('操作失败：' + e.message, 'err');
+  } finally {
+    playersBusy = false;
+    await loadPlayers(false);
+  }
+}
+
+$('#pl-op').addEventListener('click', () => {
+  const name = $('#pl-name').value.trim();
+  if (!name) return toast('先填玩家名', 'warn');
+  if (!confirm(`给 ${name} 管理员权限（OP 等级 4）？`)) return;
+  runPlayerOp('正在赋予管理员权限…', () => playersPost('/op', { name }));
+});
+$('#pl-name').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#pl-op').click(); });
+$('#pl-refresh').addEventListener('click', () => loadPlayers());
+
+/* ============================ 存档管理 ============================ */
+const worldsApiUrl = (p) => `/api/worlds${p}${TOKEN ? (p.includes('?') ? '&' : '?') + 'token=' + encodeURIComponent(TOKEN) : ''}`;
+async function worldsGet(p) {
+  const r = await fetch(worldsApiUrl(p), { headers: { Accept: 'application/json' } });
+  const j = await r.json().catch(() => ({ ok: false, error: 'HTTP ' + r.status }));
+  if (!j.ok) throw new Error(j.error || '请求失败');
+  return j;
+}
+async function worldsPost(p, body) {
+  const r = await fetch(worldsApiUrl(p), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body || {})
+  });
+  const j = await r.json().catch(() => ({ ok: false, error: 'HTTP ' + r.status }));
+  if (!j.ok) throw new Error(j.error || '请求失败');
+  return j;
+}
+
+let lastWorlds = null;
+let worldsBusy = false;
+const fmtDateTime = (ms) => {
+  if (!ms) return '—';
+  const d = new Date(ms);
+  return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+};
+
+function setWorldsBusy(on, text) {
+  worldsBusy = on;
+  $('#wd-busy').textContent = text || '';
+  document.querySelectorAll('#tab-worlds .btn').forEach((b) => { b.disabled = on; });
+}
+
+async function loadWorlds(showErr = true) {
+  if (worldsBusy) return;
+  try {
+    const d = await worldsGet('');
+    lastWorlds = d;
+    renderWorldsUI(d);
+  } catch (err) {
+    if (showErr) toast('读取存档失败：' + err.message, 'err');
+    setBadge('wd-badge', ['读取失败', 'err']);
+  }
+}
+
+function renderWorldsUI(d) {
+  if (!d) return;
+  const srv = d.info || {};
+  setBadge('wd-badge', srv.running ? ['服务器运行中', 'ok'] : ['服务器已停止', '']);
+  $('#wd-current').textContent = d.current || '—';
+  const worlds = d.worlds || [];
+  const backups = d.backups || [];
+  $('#wd-count').textContent = `${worlds.length} 个世界 / ${backups.length} 个备份`;
+  $('#wd-list-hint').textContent = worlds.length ? `${worlds.length} 个` : '';
+
+  const box = $('#wd-list');
+  if (!worlds.length) {
+    box.innerHTML = '<div class="dim" style="padding:6px">还没有存档（可以在上方新建）</div>';
+  } else {
+    box.innerHTML = '';
+    for (const w of worlds) {
+      const row = el('div', 'moditem' + (w.current ? '' : ' off'));
+      row.innerHTML =
+        `<span class="nm" title="${esc(w.name)}">${esc(w.name)}${w.current ? ' <span class="pill ok">当前</span>' : ''}</span>` +
+        `<span class="meta">${esc(w.sizeText)}${w.mtime ? ' · ' + fmtTime(w.mtime) : ''}</span>`;
+      if (!w.current) {
+        const b0 = el('button', 'btn sm primary', '切换');
+        b0.addEventListener('click', () => switchWorld(w.name));
+        row.appendChild(b0);
+      }
+      const bb = el('button', 'btn sm' + (w.botBound ? ' primary' : ''),
+        w.botBound ? '🤖 已绑定' : '🤖 未绑定');
+      bb.title = w.botBound
+        ? '切换/启动此存档时自动拉起机器人（点击解绑）'
+        : '切换/启动此存档时不会自动拉起机器人（点击绑定）';
+      bb.addEventListener('click', () => toggleWorldBot(w.name, !w.botBound));
+      row.appendChild(bb);
+      const b1 = el('button', 'btn sm', '备份');
+      b1.addEventListener('click', () => backupWorld(w.name));
+      row.appendChild(b1);
+      const b2 = el('button', 'btn sm', '重命名');
+      b2.addEventListener('click', () => renameWorld(w.name));
+      row.appendChild(b2);
+      if (!w.current) {
+        const b3 = el('button', 'btn sm danger', '删除');
+        b3.addEventListener('click', () => deleteWorld(w.name));
+        row.appendChild(b3);
+      }
+      box.appendChild(row);
+    }
+  }
+
+  const bb = $('#wd-backups');
+  if (!backups.length) {
+    bb.innerHTML = '<div class="dim" style="padding:6px">还没有备份（点世界后面的「备份」）</div>';
+  } else {
+    bb.innerHTML = '';
+    for (const b of backups) {
+      const row = el('div', 'moditem');
+      row.innerHTML = `<span class="nm" title="${esc(b.file)}">${esc(b.file)}</span>` +
+        `<span class="meta">${esc(b.sizeText)}${b.mtime ? ' · ' + fmtTime(b.mtime) : ''}</span>`;
+      const rb = el('button', 'btn sm primary', '恢复');
+      rb.addEventListener('click', () => restoreBackup(b.file));
+      row.appendChild(rb);
+      const db = el('button', 'btn sm danger', '删除');
+      db.addEventListener('click', () => deleteBackup(b.file));
+      row.appendChild(db);
+      bb.appendChild(row);
+    }
+  }
+}
+
+async function runWorldOp(text, fn) {
+  if (worldsBusy) return toast('上一个存档操作还在进行，请稍候', 'warn');
+  setWorldsBusy(true, text);
+  try {
+    const r = await fn();
+    toast(r.message || '操作完成', 'ok');
+    addLog(`[${new Date().toLocaleTimeString('zh-CN', { hour12: false })}] 🗂 ${r.message || '存档操作完成'}`);
+  } catch (e) {
+    toast('操作失败：' + e.message, 'err');
+  } finally {
+    worldsBusy = false;
+    document.querySelectorAll('#tab-worlds .btn').forEach((b) => { b.disabled = false; });
+    await loadWorlds(false);
+  }
+}
+
+function switchWorld(name) {
+  if (!confirm(`切换到存档「${name}」？\n\n会先保存并停止服务器，再切换世界启动，玩家会掉线约 30~90 秒。`)) return;
+  runWorldOp('正在切换存档…', () => worldsPost('/switch', { name }));
+}
+function backupWorld(name) {
+  runWorldOp('正在备份存档…', () => worldsPost('/backup', { name }));
+}
+function toggleWorldBot(name, enabled) {
+  if (worldsBusy) return;
+  const d = lastWorlds || {};
+  let text = enabled
+    ? `绑定机器人到存档「${name}」？\n\n之后切换到该存档或启动服务器时会自动拉起 AI 机器人。`
+    : `解除存档「${name}」的机器人绑定？\n\n之后切换到该存档或启动服务器时不再自动拉起机器人。`;
+  if (d.current === name && !enabled) text += '\n\n这是当前存档：解绑会同时停止正在运行的机器人。';
+  if (d.current === name && enabled && d.botProcess?.status === 'stopped') text += '\n\n这是当前存档：绑定后会立即启动机器人。';
+  if (!confirm(text)) return;
+  runWorldOp(enabled ? '正在绑定机器人…' : '正在解除机器人绑定…', () => worldsPost('/bot', { name, enabled }));
+}
+function renameWorld(name) {
+  const newName = prompt(`把存档「${name}」重命名为：`, name);
+  if (newName == null || newName.trim() === '' || newName.trim() === name) return;
+  const isCurrent = lastWorlds?.current === name;
+  if (isCurrent && !confirm(`「${name}」是当前存档，重命名需要重启服务器，继续？`)) return;
+  runWorldOp('正在重命名存档…', () => worldsPost('/rename', { name, newName: newName.trim() }));
+}
+function deleteWorld(name) {
+  if (!confirm(`删除存档「${name}」？\n\n会删掉整个世界目录，不能恢复！建议先备份。`)) return;
+  if (!confirm(`再确认一次：真的要永久删除存档「${name}」吗？`)) return;
+  runWorldOp('正在删除存档…', () => worldsPost('/delete', { name }));
+}
+function restoreBackup(file) {
+  if (!confirm(`用备份「${file}」恢复世界？\n\n当前同名世界会被移到 world-backups/trash，服务器会重启，玩家会掉线约 30~90 秒。`)) return;
+  runWorldOp('正在恢复备份并重启服务器…', () => worldsPost('/restore', { file }));
+}
+function deleteBackup(file) {
+  if (!confirm(`删除备份文件「${file}」？`)) return;
+  runWorldOp('正在删除备份…', () => worldsPost('/backup-delete', { file }));
+}
+
+$('#wd-new').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#wd-create').click(); });
+$('#wd-create').addEventListener('click', () => {
+  const name = $('#wd-new').value.trim();
+  if (!name) return toast('先填一个存档名', 'warn');
+  if (!confirm(`新建并切换到存档「${name}」？\n\n服务器会重启，首次启动会生成新世界。`)) return;
+  runWorldOp('正在新建并切换存档…', async () => {
+    const r = await worldsPost('/create', { name });
+    $('#wd-new').value = '';
+    return r;
+  });
+});
+$('#wd-refresh').addEventListener('click', () => loadWorlds());
+
+/* ============================ 服务端更新 ============================ */
+const updateApiUrl = (p) => `/api/update${p}${TOKEN ? (p.includes('?') ? '&' : '?') + 'token=' + encodeURIComponent(TOKEN) : ''}`;
+async function updateGet(p) {
+  const r = await fetch(updateApiUrl(p), { headers: { Accept: 'application/json' } });
+  const j = await r.json().catch(() => ({ ok: false, error: 'HTTP ' + r.status }));
+  if (!j.ok) throw new Error(j.error || '请求失败');
+  return j;
+}
+async function updatePost(p, body) {
+  const r = await fetch(updateApiUrl(p), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body || {})
+  });
+  const j = await r.json().catch(() => ({ ok: false, error: 'HTTP ' + r.status }));
+  if (!j.ok) throw new Error(j.error || '请求失败');
+  return j;
+}
+
+const PHASE_TEXT = {
+  idle: '空闲',
+  prepare: '准备中',
+  stop: '正在暂停 bot 并存盘停服',
+  backup: '正在备份当前存档',
+  via: '正在同步协议桥接模组',
+  recreate: '正在重建容器',
+  starting: '等待新版本启动',
+  rollback: '正在回滚',
+  done: '已完成',
+  failed: '失败',
+  skipped: '无需更新'
+};
+
+let updateInfo = null;
+let updatePollTimer = null;
+
+function renderUpdate() {
+  const u = updateInfo;
+  if (!u) return;
+  $('#up-cur').textContent = u.exists ? `${u.currentVersion || '—'}（${u.type || '—'}）` : '容器不存在';
+  $('#up-latest').textContent = u.latestRelease || '—';
+  $('#up-bot').textContent = u.bot?.maxSupported || '—';
+  const lc = u.latestCheck || {};
+  const compatEl = $('#up-compat');
+  if (lc.supported) {
+    compatEl.textContent = lc.via ? `可（Via 桥接，bot 用 ${lc.botVersion}）` : `可（${lc.reason}）`;
+    compatEl.style.color = 'var(--ok)';
+  } else {
+    compatEl.textContent = `不可（${lc.reason || '不支持'}）`;
+    compatEl.style.color = 'var(--warn)';
+  }
+  const au = u.autoUpdate || {};
+  $('#up-auto').textContent = au.enabled ? `开启 · 每 ${au.intervalHours} 小时检查` : '关闭';
+  $('#up-checked').textContent = au.lastCheckAt ? fmtDateTime(au.lastCheckAt) : '—';
+
+  const sel = $('#up-ver');
+  const prev = sel.value;
+  const releases = u.releases || [];
+  if (releases.length) {
+    sel.innerHTML = releases.map((r) =>
+      `<option value="${esc(r.version)}">${esc(r.version)}${r.compatible ? (r.via ? '（Via 桥接）' : '（兼容）') : '（bot 不兼容）'} · ${esc((r.releaseTime || '').slice(0, 10))}</option>`
+    ).join('');
+    const wanted = u.updateAvailable ? u.latestRelease : (u.latestCompatible?.version || releases[0].version);
+    if ([...sel.options].some((o) => o.value === wanted)) sel.value = wanted;
+    else if (prev && [...sel.options].some((o) => o.value === prev)) sel.value = prev;
+  } else {
+    sel.innerHTML = '<option value="">当前已是最新正式版</option>';
+  }
+
+  const job = u.job || {};
+  if (job.running) setBadge('up-badge', [PHASE_TEXT[job.phase] || '更新中', 'warn']);
+  else if (u.updateAvailable && lc.supported) setBadge('up-badge', ['有可用更新', 'acc']);
+  else if (u.updateAvailable) setBadge('up-badge', ['新版 bot 不兼容', 'warn']);
+  else setBadge('up-badge', ['已是最新', 'ok']);
+
+  const msg = $('#up-msg');
+  if (job.running) {
+    msg.style.display = '';
+    msg.className = 'note acc';
+    msg.textContent = `${PHASE_TEXT[job.phase] || job.phase}：${job.message || ''}`;
+  } else if (job.error) {
+    msg.style.display = '';
+    msg.className = 'note err';
+    msg.textContent = `上次更新失败：${job.error}`;
+  } else if (job.phase === 'done' || job.phase === 'skipped') {
+    msg.style.display = '';
+    msg.className = 'note acc';
+    msg.textContent = job.message || '更新已完成';
+  } else {
+    msg.style.display = 'none';
+  }
+
+  const last = au.lastRun;
+  $('#up-last').textContent = last
+    ? `上次更新：${fmtDateTime(last.at)} ${last.ok ? `成功 ${last.from || '?'} → ${last.to}` : `失败：${last.error || ''}`}${last.reason ? `（${last.reason}）` : ''}`
+    : '';
+
+  const note = $('#up-note');
+  if (u.updateAvailable && !lc.supported) {
+    note.style.display = '';
+    note.className = 'note';
+    note.innerHTML =
+      `<b>${esc(u.latestRelease)} 需要比 mineflayer 支持的 ${esc(u.bot.maxSupported || '?')} 更新的版本。</b><br>` +
+      `自动更新不会强升（否则 bot 连不上）。可以在服务端装 ViaFabric + ViaBackwards 协议桥（Via 模组存在时自动同步到新版本）；` +
+      `手动点击更新时会二次确认，强制更新后 bot 可能暂时无法进入游戏。`;
+  } else if (u.viaBridge) {
+    note.style.display = '';
+    note.className = 'note acc';
+    note.textContent = `已检测到 ViaFabric / ViaBackwards 协议桥：mineflayer 最高 ${u.bot.maxSupported} 的 bot 也可以连接最新版服务器。`;
+  } else {
+    note.style.display = 'none';
+  }
+
+  const running = !!job.running;
+  $('#up-check').disabled = running;
+  $('#up-run').disabled = running || !sel.value;
+}
+
+async function loadUpdate(showErr = true) {
+  try {
+    const u = await updateGet('');
+    updateInfo = u;
+    renderUpdate();
+    if (updatePollTimer) { clearTimeout(updatePollTimer); updatePollTimer = null; }
+    if (u.job?.running) updatePollTimer = setTimeout(() => loadUpdate(false), 2000);
+  } catch (err) {
+    if (showErr) toast('读取更新信息失败：' + err.message, 'err');
+    setBadge('up-badge', ['读取失败', 'err']);
+  }
+}
+
+$('#up-check').addEventListener('click', async () => {
+  const btn = $('#up-check');
+  const old = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = '检查中…';
+  try {
+    const u = await updatePost('/check', {});
+    updateInfo = u;
+    renderUpdate();
+    toast(u.updateAvailable ? `发现新版本 ${u.latestRelease}` : '当前已是最新正式版', u.updateAvailable ? 'info' : 'ok');
+  } catch (e) {
+    toast('检查更新失败：' + e.message, 'err');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = old;
+  }
+});
+
+$('#up-run').addEventListener('click', async () => {
+  const u = updateInfo;
+  if (!u) return;
+  const version = $('#up-ver').value;
+  if (!version) return toast('没有可更新的版本', 'warn');
+  const rel = (u.releases || []).find((r) => r.version === version);
+  const compatible = rel ? rel.compatible : false;
+  let text = `把 Minecraft 服务端更新到 ${version}？\n\n会先暂停 bot、存盘停服、备份当前存档、重建容器并等待就绪；失败会自动回滚。\n`;
+  if (!compatible) text += `\n⚠️ bot 目前无法连接 ${version}，更新后 AI 角色可能进不了游戏！仍要继续吗？`;
+  else if (rel?.via) text += `\nℹ️ 将通过 ViaFabric+ViaBackwards 桥接让 bot 以 ${rel.botVersion} 连接，并自动同步新版本所需 Via 模组。`;
+  if (!confirm(text)) return;
+  try {
+    const r = await updatePost('/run', { version, force: !compatible });
+    toast(r.message || '已开始更新', 'info');
+    updateInfo = { ...u, job: { ...(u.job || {}), running: true, phase: 'prepare', message: '准备更新…' } };
+    renderUpdate();
+    loadUpdate(false);
+  } catch (e) {
+    toast('启动更新失败：' + e.message, 'err');
+  }
+});
+
 /* ============================ 交互 ============================ */
 document.querySelectorAll('.tabs button').forEach(b => {
   b.addEventListener('click', () => {
     document.querySelectorAll('.tabs button').forEach(x => x.classList.toggle('active', x === b));
     document.querySelectorAll('.panel').forEach(p => p.classList.toggle('active', p.id === 'tab-' + b.dataset.tab));
+    if (b.dataset.tab === 'addons') loadAddons(false);   // 每次进来刷新一下
+    if (b.dataset.tab === 'worlds') loadWorlds(false);
+    if (b.dataset.tab === 'system') { loadUpdate(false); loadPlayers(false); }
   });
 });
 
@@ -810,8 +1829,22 @@ $('#btn-reconnect').addEventListener('click', () => {
 });
 
 /* ============================ 启动 ============================ */
+// 控制台设了 web.token 时，系统页的 fpk 下载链接也要带上口令
+document.querySelectorAll('a[href$=".fpk"]').forEach((a) => {
+  if (TOKEN) a.href = a.getAttribute('href') + '?token=' + encodeURIComponent(TOKEN);
+});
 connect();
 addLog('控制台已就绪，等待连接…');
+loadAddons(false);
+loadWorlds(false);
+loadUpdate(false);
+
+// 支持 ?tab=addons 之类的深链，直接打开某个标签页
+const wantTab = params.get('tab');
+if (wantTab) {
+  const btn = document.querySelector(`.tabs button[data-tab="${wantTab}"]`);
+  if (btn) btn.click();
+}
 </script>
 </body>
 </html>

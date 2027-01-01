@@ -5,7 +5,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 /**
  * 读取 API Key。优先级：config.apiKey > 环境变量 > 凭证文件。
  */
-function loadApiKey(cfg) {
+export function loadApiKey(cfg) {
   if (cfg.apiKey) return cfg.apiKey;
   const envName = cfg.apiKeyEnv || 'DEEPSEEK_API_KEY';
   if (process.env[envName]) return process.env[envName];

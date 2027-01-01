@@ -14,6 +14,11 @@ import { fork } from 'node:child_process';
 
 import { createWebUI } from './webui.js';
 import { createSysctl } from './sysctl.js';
+import { createAddons } from './addons.js';
+import { createWorlds } from './worlds.js';
+import { createUpdater } from './updater.js';
+import { listModels } from './models.js';
+import { createPlayers } from './players.js';
 import { skillList } from './skills.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -28,7 +33,13 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const LOG_DIR = path.join(ROOT, 'logs');
 fs.mkdirSync(LOG_DIR, { recursive: true });
-const LOG_FILE = path.join(LOG_DIR, `panel-${new Date().toISOString().slice(0, 10)}.log`);
+
+/** 本地日期 yyyy-mm-dd（日志按天切分，跨天自动换新文件） */
+function localDate(d = new Date()) {
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+const panelLogFile = () => path.join(LOG_DIR, `panel-${localDate()}.log`);
 
 let webui = null;
 let broadcast = () => {};
@@ -38,7 +49,7 @@ function log(...args) {
   const stamped = `[${new Date().toLocaleTimeString('zh-CN', { hour12: false })}] ${line}`;
   console.log(stamped);
   try {
-    fs.appendFileSync(LOG_FILE, stamped + '\n');
+    fs.appendFileSync(panelLogFile(), stamped + '\n');
   } catch {
     /* ignore */
   }
@@ -132,6 +143,14 @@ function getSafeConfig() {
   return copy;
 }
 
+function writeConfig() {
+  try {
+    fs.writeFileSync(CONFIG_FILE, JSON.stringify(cfg, null, 2) + '\n');
+  } catch (err) {
+    log(`⚠️ 写入 config.json 失败: ${err.message}`);
+  }
+}
+
 function setConfig(patch) {
   const needReconnect = [];
   for (const [key, value] of Object.entries(flatten(patch))) {
@@ -141,11 +160,7 @@ function setConfig(patch) {
   }
   if (cfg.llm && !cfg.llm.apiKey) delete cfg.llm.apiKey;
 
-  try {
-    fs.writeFileSync(CONFIG_FILE, JSON.stringify(cfg, null, 2) + '\n');
-  } catch (err) {
-    log(`⚠️ 写入 config.json 失败: ${err.message}`);
-  }
+  writeConfig();
   // 让运行中的 bot 立刻用上新配置（它自己不再写文件）
   sendToBot({ t: 'applyConfig', patch });
 
@@ -300,6 +315,13 @@ const sysctl = createSysctl({
   log
 });
 
+// 模组 / 插件管理（走 docker 读写 /data/plugins|mods）
+const addons = createAddons({ container: sysctl.container, log });
+// 存档管理（同样走 docker 读写 /data）
+const worlds = createWorlds({ container: sysctl.container, log });
+// 玩家管理员权限（OP）
+const players = createPlayers({ container: sysctl.container, log });
+
 let serverInfo = {
   exists: true, running: false, status: 'unknown', health: null,
   uptimeMs: 0, players: null, container: sysctl.container
@@ -309,10 +331,10 @@ let serverInfo = {
 function runInBackground(label, fn) {
   log(`⏳ ${label}…`);
   broadcast({ type: 'toast', level: 'info', text: `${label}，请稍候…` });
-  fn()
+  return fn()
     .then((msg) => {
       log(`✅ ${label}完成：${msg}`);
-      broadcast({ type: 'toast', level: 'ok', text: msg });
+      if (msg) broadcast({ type: 'toast', level: 'ok', text: String(msg) });
       return pollServer();
     })
     .catch((err) => {
@@ -324,14 +346,30 @@ function runInBackground(label, fn) {
 
 let serverBusy = false;
 
-function guardServer(task) {
+/** 互斥执行服务器/存档相关操作；正在忙时直接抛错（给 HTTP API 用） */
+async function exclusive(fn) {
+  if (serverBusy) throw new Error('上一个服务器操作还在进行，请稍候');
+  serverBusy = true;
+  try {
+    return await fn();
+  } finally {
+    serverBusy = false;
+  }
+}
+
+/** 后台互斥执行（给 WebSocket 一键按钮用），失败只提示不抛 */
+function guardServer(label, task) {
   if (serverBusy) {
     broadcast({ type: 'toast', level: 'warn', text: '上一个服务器操作还在进行，请稍候' });
     return;
   }
   serverBusy = true;
-  Promise.resolve(task).finally(() => {
-    serverBusy = false;
+  runInBackground(label, async () => {
+    try {
+      return await task();
+    } finally {
+      serverBusy = false;
+    }
   });
 }
 
@@ -341,38 +379,310 @@ async function parkBot(reason) {
   await sleep(1500);
 }
 
+/* ------------------------------ 存档-机器人绑定 ------------------------------ */
+
+/** 存档是否绑定了机器人（未在 panel.worldBots 里显式关闭时默认绑定） */
+function worldBotBound(name) {
+  if (!name) return false;
+  const map = cfg.panel?.worldBots || {};
+  return map[name] !== false;
+}
+
+function writeWorldBotBinding(name, enabled) {
+  if (!cfg.panel) cfg.panel = {};
+  if (!cfg.panel.worldBots || typeof cfg.panel.worldBots !== 'object') cfg.panel.worldBots = {};
+  cfg.panel.worldBots[name] = !!enabled;
+  writeConfig();
+  broadcast({ type: 'config', config: getSafeConfig() });
+}
+
+function moveWorldBotBinding(from, to) {
+  if (!from || !to || from === to) return;
+  const map = cfg.panel?.worldBots;
+  if (!map || typeof map !== 'object' || !Object.prototype.hasOwnProperty.call(map, from)) return;
+  map[to] = map[from];
+  delete map[from];
+  writeConfig();
+  broadcast({ type: 'config', config: getSafeConfig() });
+}
+
+function clearWorldBotBinding(name) {
+  const map = cfg.panel?.worldBots;
+  if (!map || typeof map !== 'object' || !Object.prototype.hasOwnProperty.call(map, name)) return;
+  delete map[name];
+  writeConfig();
+  broadcast({ type: 'config', config: getSafeConfig() });
+}
+
+/**
+ * 按当前存档的绑定设置决定是否自动拉起 bot：
+ *   - 已绑定：bot 没在运行就 startBot()，在运行就恢复连接；
+ *   - 未绑定：跳过启动（被 parkBot 暂停的 bot 保持离线待命）。
+ */
+async function ensureBotForCurrentWorld(reason = '') {
+  let level = '';
+  try {
+    level = await worlds.getLevelName();
+  } catch (err) {
+    log(`⚠️ 读取当前存档名失败: ${err.message}`);
+  }
+  if (level && !worldBotBound(level)) {
+    log(`🤖 存档 ${level} 未绑定机器人，跳过自动启动${reason ? `（${reason}）` : ''}`);
+    return false;
+  }
+  if (!child) {
+    log(`🤖 当前存档 ${level || '未知'} 已绑定机器人，自动拉起${reason ? `（${reason}）` : ''}`);
+    startBot();
+  } else {
+    sendToBot({ t: 'resumeReconnect' });
+  }
+  return true;
+}
+
 function serverStart() {
-  guardServer(
-    runInBackground('启动服务器', async () => {
-      const msg = await sysctl.startServer();
-      const ready = await sysctl.waitReady();
-      sendToBot({ t: 'resumeReconnect' });
-      return ready ? '服务器已就绪，bot 正在重连' : `${msg}（等待就绪超时，bot 会继续自行重试）`;
-    })
-  );
+  guardServer('启动服务器', async () => {
+    await applyWorldResourcePack(await worlds.getLevelName().catch(() => ''));
+    const msg = await sysctl.startServer();
+    const ready = await sysctl.waitReady();
+    await pollServer();
+    const botStarted = await ensureBotForCurrentWorld('启动服务器');
+    if (!ready) return `${msg}（等待就绪超时，bot 会继续自行重试）`;
+    return botStarted ? '服务器已就绪，bot 正在重连' : '服务器已就绪（当前存档未绑定机器人）';
+  });
 }
 
 function serverStop() {
-  guardServer(
-    runInBackground('关闭服务器', async () => {
-      await parkBot('服务器正在关闭');
-      return sysctl.stopServer();
-    })
-  );
+  guardServer('关闭服务器', async () => {
+    await parkBot('服务器正在关闭');
+    const msg = await sysctl.stopServer();
+    await pollServer();
+    return msg;
+  });
 }
 
 function serverRestart() {
-  guardServer(
-    runInBackground('重启服务器', async () => {
-      await parkBot('服务器正在重启');
-      await sysctl.stopServer();
-      await sysctl.startServer();
-      const ready = await sysctl.waitReady();
-      sendToBot({ t: 'resumeReconnect' });
-      return ready ? '服务器已重启，bot 正在重连' : '服务器已重启，但等待就绪超时';
-    })
-  );
+  guardServer('重启服务器', async () => {
+    await parkBot('服务器正在重启');
+    await sysctl.stopServer();
+    await applyWorldResourcePack(await worlds.getLevelName().catch(() => ''));
+    await sysctl.startServer();
+    const ready = await sysctl.waitReady();
+    await pollServer();
+    const botStarted = await ensureBotForCurrentWorld('重启服务器');
+    if (!ready) return '服务器已重启，但等待就绪超时';
+    return botStarted ? '服务器已重启，bot 正在重连' : '服务器已重启（当前存档未绑定机器人）';
+  });
 }
+
+/** 存档变更后：停服 → 执行 → 启服并等待就绪（失败也会尽量把服务器拉回来） */
+async function worldRestartOp(label, fn) {
+  return exclusive(async () => {
+    log(`⏳ ${label}…`);
+    broadcast({ type: 'toast', level: 'info', text: `${label}，服务器会重启，请稍候…` });
+    await parkBot(label);
+    try {
+      await sysctl.stopServer();
+    } catch (err) {
+      log(`⚠️ 停止服务器时出错: ${err.message}`);
+    }
+    try {
+      const res = await fn();
+      await applyWorldResourcePack(await worlds.getLevelName().catch(() => ''));
+      await sysctl.startServer();
+      const ready = await sysctl.waitReady({ timeoutMs: 240000 });
+      const botStarted = await ensureBotForCurrentWorld(label);
+      await pollServer();
+      log(`✅ ${label}完成${ready ? '' : '（等待服务器就绪超时）'}${botStarted ? '（已自动拉起机器人）' : '（当前存档未绑定机器人）'}`);
+      return { ...res, ready, botStarted };
+    } catch (err) {
+      // 玩家数据操作失败时也尽量把服务器拉回来
+      try {
+        await sysctl.startServer();
+        await sysctl.waitReady({ timeoutMs: 120000 });
+        await ensureBotForCurrentWorld('操作失败后恢复服务器');
+      } catch (e2) {
+        log(`⚠️ 操作失败后重启服务器也失败: ${e2.message}`);
+      }
+      await pollServer().catch(() => {});
+      throw err;
+    }
+  });
+}
+
+/* ------------------------------ 按存档切换资源包 ------------------------------ */
+
+/**
+ * 根据存档切换 server.properties 里的资源包配置：
+ *   panel.worldResourcePacks[存档名] = { url, sha1, prompt, require }
+ * 没有配置的存档会清空资源包属性，避免把 Sprint Racer 的资源包推给普通生存世界。
+ */
+async function applyWorldResourcePack(level) {
+  const packs = cfg.panel?.worldResourcePacks || {};
+  const rp = level ? packs[level] : null;
+  try {
+    await worlds.updateServerProperties({
+      'resource-pack': rp?.url || '',
+      'resource-pack-sha1': rp?.sha1 || '',
+      'resource-pack-prompt': rp?.prompt || '',
+      'require-resource-pack': rp?.require ? 'true' : 'false'
+    });
+    log(rp ? `🧩 已配置资源包：存档 ${level} 使用 ${rp.url}` : `🧩 已清空资源包配置（存档 ${level || '未知'} 无专属资源包）`);
+  } catch (err) {
+    log(`⚠️ 更新资源包配置失败: ${err.message}`);
+  }
+}
+
+/* ------------------------------ 存档 API 动作 ------------------------------ */
+
+const worldActions = {
+  list: async () => {
+    const d = await worlds.list();
+    return {
+      ...d,
+      worlds: (d.worlds || []).map((w) => ({ ...w, botBound: worldBotBound(w.name) })),
+      currentBotBound: worldBotBound(d.current),
+      botProcess: { status: botStatus, pid: child?.pid || null }
+    };
+  },
+
+  create: (name) =>
+    worldRestartOp(`新建存档 ${name}`, async () => {
+      const { name: n } = await worlds.createWorldDir(name);
+      await worlds.setLevelName(n);
+      return { world: n, message: `已新建并切换到存档 ${n}（正在生成世界）` };
+    }),
+
+  switch: (name) =>
+    worldRestartOp(`切换到存档 ${name}`, async () => {
+      const n = await worlds.assertWorld(name);
+      await worlds.setLevelName(n);
+      return { world: n, message: `已切换到存档 ${n}` };
+    }),
+
+  setBot: async (name, enabled) => {
+    const n = await worlds.assertWorld(name);
+    const want = !!enabled;
+    return exclusive(async () => {
+      writeWorldBotBinding(n, want);
+      let botAction = 'none';
+      const current = await worlds.getLevelName().catch(() => '');
+      if (n === current) {
+        if (want) {
+          if (!child) {
+            startBot();
+            botAction = 'started';
+          } else {
+            sendToBot({ t: 'resumeReconnect' });
+            botAction = 'resumed';
+          }
+        } else if (child) {
+          await stopBot();
+          botAction = 'stopped';
+        }
+      }
+      const msg = want
+        ? `已绑定机器人：切换到存档 ${n} 或启动服务器时会自动拉起${botAction === 'started' ? '（正在启动 bot）' : botAction === 'resumed' ? '（已恢复连接）' : ''}`
+        : `已解除绑定：存档 ${n} 不再自动拉起机器人${botAction === 'stopped' ? '（当前 bot 已停止）' : ''}`;
+      log(`🤖 ${msg}`);
+      return { name: n, enabled: want, botAction, message: msg };
+    });
+  },
+
+  rename: async (name, newName) => {
+    const current = await worlds.getLevelName().catch(() => '');
+    if (String(name ?? '').trim() === current) {
+      return worldRestartOp(`重命名存档 ${name}`, async () => {
+        const r = await worlds.renameWorld(name, newName);
+        moveWorldBotBinding(r.from, r.to);
+        return { ...r, message: `已重命名 ${r.from} → ${r.to}` };
+      });
+    }
+    return exclusive(async () => {
+      const r = await worlds.renameWorld(name, newName);
+      moveWorldBotBinding(r.from, r.to);
+      log(`🗂 存档重命名 ${r.from} → ${r.to}`);
+      return { ...r, message: `已重命名 ${r.from} → ${r.to}` };
+    });
+  },
+
+  delete: (name) =>
+    exclusive(async () => {
+      const r = await worlds.deleteWorld(name);
+      clearWorldBotBinding(r.name);
+      return { ...r, message: `已删除存档 ${r.name}` };
+    }),
+
+  backup: (name) =>
+    exclusive(async () => {
+      const r = await worlds.backupWorld(name);
+      return { ...r, message: `已备份到 ${r.file}` };
+    }),
+
+  restore: (file) =>
+    worldRestartOp(`恢复备份 ${file}`, async () => {
+      const r = await worlds.restoreBackup(file);
+      return { ...r, message: `已恢复备份到存档 ${r.world}` };
+    }),
+
+  deleteBackup: (file) =>
+    exclusive(async () => {
+      const r = await worlds.deleteBackup(file);
+      return { ...r, message: `已删除备份 ${r.file}` };
+    })
+};
+
+/* ------------------------------ 玩家权限（OP） ------------------------------ */
+
+const playerActions = {
+  list: () => players.list(),
+  op: (name) =>
+    exclusive(async () => {
+      const r = await players.op(name);
+      return r;
+    }),
+  deop: (name) =>
+    exclusive(async () => {
+      const r = await players.deop(name);
+      return r;
+    })
+};
+
+/* ------------------------------ 服务端更新 ------------------------------ */
+
+const updater = createUpdater({
+  container: sysctl.container,
+  worlds,
+  sysctl,
+  log,
+  broadcast: (obj) => broadcast(obj),
+  sendToBot,
+  parkBot,
+  getConfig: () => cfg,
+  saveConfig: (next) => {
+    cfg = next;
+    writeConfig();
+    broadcast({ type: 'config', config: getSafeConfig() });
+  },
+  exclusive,
+  pollServer
+});
+
+const updaterActions = {
+  check: (opts = {}) => updater.check(opts),
+  start: (version, opts = {}) => {
+    if (updater.currentJob().running) throw new Error('更新正在进行中，请稍候');
+    if (!version) throw new Error('缺少目标版本');
+    updater
+      .runUpdate(String(version), { force: !!opts.force, reinstall: !!opts.reinstall, reason: opts.reinstall ? '重新部署' : '手动更新' })
+      .then((res) => {
+        log(`✅ 手动更新完成: ${res.message || res.to || version}`);
+      })
+      .catch((err) => {
+        log(`❌ 手动更新失败: ${err.message}`);
+      });
+    return `已开始更新到 ${version}，请看日志或等待页面提示…`;
+  }
+};
 
 async function pollServer() {
   try {
@@ -425,6 +735,11 @@ webui = createWebUI({
     skillList,
     getSafeConfig,
     setConfig,
+    addons,
+    worlds: worldActions,
+    updater: updaterActions,
+    models: (opts = {}) => listModels(cfg.llm, opts),
+    players: playerActions,
 
     submit: (text) => {
       if (!sendToBot({ t: 'cmd', text })) {
@@ -466,15 +781,33 @@ broadcast = webui.broadcast;
 pollServer();
 setInterval(pollServer, 3000);
 
-// 等 webui 起来就自动拉起 bot
-setTimeout(() => {
+// 自动更新：启动后先检查一次，之后每 10 分钟看一眼是否到间隔
+const autoTick = () =>
+  updater.autoTick().catch((err) => log(`⚠️ 自动更新任务出错: ${err.message}`));
+setTimeout(autoTick, 60000);
+setInterval(autoTick, 10 * 60 * 1000);
+
+// 等 webui 起来就按「当前存档是否绑定机器人」决定是否自动拉起 bot
+setTimeout(async () => {
   if (cfg.panel?.autoStartBot === false) {
     log('（配置里关闭了自动启动 bot）');
     botStatus = 'stopped';
-  } else {
+    return;
+  }
+  try {
+    const level = await worlds.getLevelName();
+    if (worldBotBound(level)) {
+      log(`🤖 当前存档 ${level} 已绑定机器人，自动启动 bot`);
+      startBot();
+    } else {
+      log(`🤖 当前存档 ${level} 未绑定机器人，跳过自动启动`);
+      botStatus = 'stopped';
+    }
+  } catch (err) {
+    log(`⚠️ 检查存档绑定失败: ${err.message}`);
     startBot();
   }
-}, 600);
+}, 800);
 
 /* ------------------------------ 退出 ------------------------------ */
 

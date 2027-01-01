@@ -35,9 +35,12 @@ docker logs -f minecraft-server        # 看日志
 docker stop minecraft-server           # 停止
 ```
 
-- 版本：原版 **1.21.7**，端口 `25565`（RCON `25575`）
+- 版本：**最新正式版 26.4.1**（Fabric，容器 `minecraft-server`，端口 `25565`，RCON `25575`）
 - 世界数据：`/vol1/docker/volumes/b1118d3618344dac45bfe4c2409039f6d3e465dc4c709dec932bdfec099991e4/_data`
 - 离线模式（`online-mode=false`），所以任何名字都能进，包括 bot
+- 协议桥：`mods/` 里装了 `ViaFabric` + `ViaVersion` + `ViaBackwards`，bot 用 mineflayer 最高支持的 `26.1`
+  通过协议桥连接 26.4.1 服务端（人类玩家直接用 26.4.1 客户端连）；**版本靠更新器自动同步**，不要手工混装
+  release / snapshot，容易 `NoSuchMethodError`
 
 ### 2. 启动 AI 角色
 
@@ -93,7 +96,9 @@ http://<本机IP>:3082
 | --- | --- |
 | **💬 控制台** | 看游戏内双向对话，在网页里直接给它下指令，还有一排快捷按钮（报告状态 / 吃东西 / 砍原木 / 挖石头 / 睡觉 / 回出生点 / 整理背包） |
 | **🕹 技能** | **绕过 LLM 手动执行任意一个动作**。选动作后表单会按参数自动生成输入框，用来精确调试或强制它做某件事 |
-| **🖥 系统** | 启动 / 重启 / 关闭 **Minecraft 服务器** 和 **AI 角色进程**，并显示容器状态、健康检查、运行时长、在线玩家、bot 的 PID 与重启次数。危险操作都有二次确认 |
+| **🗂 存档** | 管理多个世界存档：新建并切换、切换、重命名、删除、备份、恢复备份、删除备份。切换/新建/恢复/重命名当前存档会先存盘停服再重启，备份不会停服 |
+| **🖥 系统** | 启动 / 重启 / 关闭 **Minecraft 服务器** 和 **AI 角色进程**，显示容器状态、健康检查、运行时长、在线玩家、bot 的 PID 与重启次数；还有 **🔄 服务端更新** 卡片（检查 Mojang 最新正式版、查看 bot 兼容性、手动更新/强制更新、自动更新状态） |
+| **🧩 模组** | 一键把服务端换成 Paper（插件）或 Fabric（模组），然后拖 jar 上传 / 从 Modrinth 在线搜装 / 启用禁用 / 删除 |
 | **⚙️ 高级设置** | 模型、温度、推理强度、最大步数、自动行为阈值、指令白名单、协议版本、感知半径…… 改完点保存，会写回 `config.json`；标记「需重启」的要重启 bot 才生效 |
 | **📜 日志** | 实时日志流，按类型着色（对话 / 任务 / 每步动作 / 报错） |
 
@@ -125,6 +130,55 @@ bot 崩溃时面板会自动重启它（连续最多 5 次，稳定运行超过 
 
 > 自检脚本：`node tools/test-ui.mjs`（协议链路）、`node tools/test-apikey.mjs`（密钥存取与掩码）、
 > `node tools/test-system.mjs`（启停/重启 bot 与服务器全流程，**会真的关掉再启动 MC 服务器，请在没人的时候跑**）
+
+---
+
+## 🧩 模组 / 插件
+
+网页上的「🧩 模组」页，四件事：**换服务端类型 → 装 jar → 启用禁用 → 删**。
+
+### 原版服务端装不了东西
+
+原版（`TYPE=VANILLA`）没有任何加载 jar 的机制——插件要进 `plugins/`、模组要进 `mods/`，
+而原版根本没有这两个目录。所以页面顶部会直接告诉你当前类型，并给一个「换成 Paper / Fabric」的按钮。
+
+| 换到 | 能装什么 | 客户端要不要改 |
+|---|---|---|
+| **Paper / Spigot / Purpur** | 插件（权限、经济、保护、ViaVersion、小游戏…） | **不用改**，协议和原版一致 |
+| **Fabric / NeoForge / Forge** | 模组（加方块、物品、改玩法） | **要装同一套 mod**，否则进不来 |
+
+切换是在**保留存档**的前提下重建容器：先 `save-all` 再优雅停机 → 旧容器改名成
+`minecraft-server.bak-<时间戳>` 备份 → 按原配置（镜像、环境变量、端口、挂载、重启策略）
+用新 `TYPE` 重新 `docker run` 一个同名容器。新容器 6 秒内就退出的话会自动回滚并报出日志。
+首次启动新类型时由 itzg 入口脚本下载对应服务端（1~3 分钟）。
+
+### 装 jar 的三种方式
+
+- **拖拽上传**：把 `.jar` 拖到虚线框里，支持多选。走的是 `POST /api/addons/upload?name=x.jar`，
+  body 就是文件原始字节（没有 multipart，省掉一堆解析代码），前端用 XHR 显示上传进度。
+- **Modrinth 在线装**：输关键词搜索，自动按当前 loader + 游戏版本挑版本，
+  比如 Fabric 1.21.7 上搜 `fabric api` 会装 `fabric-api-0.129.0+1.21.7.jar`。
+  注意国内访问 `cdn.modrinth.com` 可能很慢（实测 2 MB 要 2 分多钟），超时会提示你改用手动上传。
+- **命令行**：`docker cp xxx.jar minecraft-server:/data/mods/`，效果一样。
+
+### 启用 / 禁用 / 删除
+
+禁用就是把 `xxx.jar` 改名成 `xxx.jar.disabled`（Fabric / Paper 都会跳过这种文件），
+不用删了再传。所有这些操作都要**重启服务器**才生效——页面底部有「♻️ 重启服务器」按钮。
+
+### 为什么不直接读写宿主机目录
+
+`/data` 挂在 `/vol1/docker/volumes/<hash>/_data`，属主是宿主机的另一个用户，
+而面板是以 `deepseek-harness` 运行的，对它没有写权限。所以文件操作一律走 docker：
+
+- 服务器在跑 → `docker exec <容器> sh -c ...`
+- 服务器停着 → `docker run --rm --entrypoint /bin/sh -v <data>:/data <同一个镜像> -c ...`
+
+好处是既不依赖宿主机权限，**关服状态下也能整理模组**（这点在排查"某个 mod 装完起不来"时很有用）。
+
+> 相关接口都在 `/api/addons` 下（GET 列表 / POST upload|toggle|delete|search|install|switch），
+> 逻辑在 `src/addons.js`，前端在 `public/index.html` 的「🧩 模组」页。
+
 
 ---
 
@@ -184,11 +238,17 @@ cd fnos-app && ./build.sh && appcenter-cli install-fpk "$PWD/mc-ai.fpk"
 | `src/panel.js` | **控制面板**：托管网页 + fork/监管 bot 子进程 + 调 docker 管服务器 |
 | `src/index.js` | **bot 本体**：连服、断线重连、聊天监听、自动进食/反击 |
 | `src/sysctl.js` | 用 docker CLI 查/启/停/重启 Minecraft 容器 |
+| `src/container.js` | 按现有容器配置拼 `docker run` 参数（覆盖 VERSION/TYPE 等环境变量） |
+| `src/worlds.js` | 多存档管理：列表、新建、重命名、删除、tar 备份/恢复、写入模组文件（走 docker，面板无需宿主机目录权限） |
+| `src/updater.js` | 服务端更新器：Mojang 版本清单检查、mineflayer 兼容性判断、安全更新+失败回滚、定时自动更新、同步 Via 协议桥模组 |
 | `src/brain.js` | ReAct 决策循环 + 系统提示词 |
 | `src/skills.js` | 24 个原子动作的实现 |
 | `src/state.js` | 世界状态摘要（文字版给模型，JSON 版给网页）、事件日志 |
-| `src/llm.js` | DeepSeek API 客户端 + 健壮的 JSON 提取 |
-| `src/webui.js` | Web 控制台的 HTTP + WebSocket 服务 |
+| `src/llm.js` | DeepSeek / OpenAI 兼容 API 客户端 + 健壮的 JSON 提取 + API Key 解析（`loadApiKey`） |
+| `src/models.js` | 模型自动检测：用当前 baseUrl + API Key 调 `GET /models`，返回可用模型 id（内存缓存 5 分钟） |
+| `src/players.js` | 玩家管理员权限（OP）：读 ops.json、列在线玩家、`rcon-cli op/deop` 赋予/取消管理员 |
+| `src/webui.js` | Web 控制台的 HTTP + WebSocket 服务（含 `/api/addons` 接口） |
+| `src/addons.js` | **模组/插件管理**：列文件、上传、启停、删除、Modrinth 搜索安装、切换服务端类型 |
 | `public/index.html` | 控制台前端（单文件，无构建步骤） |
 | `config.json` | 全部配置 |
 | `bg-start.sh` / `bg-stop.sh` | 后台常驻启动/停止面板 |
@@ -222,6 +282,19 @@ cd fnos-app && ./build.sh && appcenter-cli install-fpk "$PWD/mc-ai.fpk"
 
 ---
 
+## 模型自动检测（⚙️ 高级设置）
+
+打开控制台 **⚙️ 高级设置 → 🤖 模型 (LLM)**，模型输入框会：
+
+- 页面加载 / 保存设置后自动调用后端 `/api/models`（GET/POST），向后端接口的 `GET <baseUrl>/models`
+  询问可用模型列表，填充输入框的下拉候选（datalist，可直接输入关键字过滤或手动填模型 id）；
+- 旁边有「🔍 检测模型」按钮可强制刷新；换 API 地址或 API Key 后会自动/手动重新检测；
+- 当前模型不在检测结果里时，下方会给出警告提示；检测失败（网络/401/接口不支持 /models）会直接显示错误原因。
+- 接口地址为 OpenAI 兼容格式，如 `https://api.deepseek.com` 或
+  `https://maas.qianwenaiapi.com/compatible-mode/v1`；选 `deepseek-v4.1-flash` 即使用该模型。
+
+对应接口：`GET /api/models[?force=1]`、`POST /api/models { baseUrl?, apiKey?, force? }`（apiKey 省略或传掩码时用已保存的 key）。
+
 ## 配置（`config.json`）
 
 ```jsonc
@@ -233,10 +306,8 @@ cd fnos-app && ./build.sh && appcenter-cli install-fpk "$PWD/mc-ai.fpk"
     "allowServerCommands": false  // 禁止 AI 执行 / 开头的服务器指令
   },
   "llm": {
-    "model": "deepseek-flash", // 也可换 deepseek-v4-pro（更强但慢2.5倍）
-    "apiKey": "",              // 直接填 Key，或改用下面的两种方式
-    "apiKeyEnv": "DEEPSEEK_API_KEY",   // 从环境变量读
-    "apiKeyFile": ""           // 从一个 yaml 文件里读（形如 DEEPSEEK_API_KEY: "sk-..."）
+    "model": "deepseek-v4.1-flash", // 可在控制台「高级设置」里自动检测并切换
+    "apiKeyFile": "/vol1/@appshare/DeepSeekHarness/.dsh/.credentials.yaml"
   },
   "agent": {
     "maxSteps": 30             // 单个任务最多几步
@@ -251,6 +322,46 @@ cd fnos-app && ./build.sh && appcenter-cli install-fpk "$PWD/mc-ai.fpk"
 也可用环境变量覆盖：`MC_HOST` `MC_PORT` `MC_VERSION` `MC_USERNAME` `LLM_MODEL`。
 
 **建议**：服务器人多了以后把 `owners` 填上自己的游戏名，免得别人指挥你的 AI。
+
+### 自动更新服务端（`config.json` → `panel.autoUpdate`）
+
+```jsonc
+"panel": {
+  "autoUpdate": {
+    "enabled": true,            // 定时检查并自动更新到 bot 能连的最新正式版
+    "intervalHours": 24,        // 检查间隔（小时）
+    "allowIncompatible": false  // true = 即使 bot 不支持也强制自动更新（不推荐）
+  }
+}
+```
+
+- **兼容性判断**：mineflayer 直接支持 → 协议号相同（如 1.21.7↔1.21.8）→
+  服务端装了 `ViaFabric + ViaBackwards` 协议桥时用 mineflayer 最高支持版本连接。
+- **更新流程**（页面手动更新和自动更新同一套）：暂停 bot → 存盘停服 → 备份当前存档 →
+  如有 Via 模组则从 Modrinth 按目标版本同步（严格模式：找不到对应版本就中止）→
+  旧容器改名备份 → 按原配置重建容器（覆盖 `VERSION`）→ 等 RCON 就绪；
+  任一步失败自动回滚旧容器 + 更新前存档，并尝试恢复旧版 Via 模组。
+- 成功后自动把 `server.version` 改成与新版协议一致的 mineflayer 版本并让 bot 重连；
+  旧 `.bak-*` 容器只保留最近 2 个。
+- 手动更新还可选“强制更新”（bot 不兼容时二次确认）；`?reinstall` 可在同版本下重新部署容器做演练。
+
+### 玩家权限（OP）
+
+「🖥 系统」页底部的 **玩家权限（OP）** 卡片可以查看当前管理员、在线玩家，输入玩家名赋予管理员
+（OP 等级 4，立即生效并写入 `/data/ops.json`），也可以一键取消。玩家名区分大小写，离线模式下必须和进服时完全一致。
+
+对应接口：`GET /api/players`、`POST /api/players/op { name }`、`POST /api/players/deop { name }`。
+命令行也可以：`docker exec minecraft-server rcon-cli op 玩家名` / `deop 玩家名`。
+AI 角色 `AIMI` 已赋予管理员权限。
+
+### 多存档管理
+
+- 存档即 `/data` 下含 `level.dat` 的目录，当前存档由 `server.properties` 的 `level-name` 决定。
+- 备份存放在 `/data/world-backups/*.tar.gz`；恢复时会把同名旧世界移到 `world-backups/trash/`，
+  解压前校验 tar 内路径（拒绝绝对路径、`..`、符号链接），解压后 `chown` 回容器 UID/GID 并切换 `level-name`。
+- 备份前若服务器在运行会先 RCON `save-off` / `save-all flush`，备份完 `save-on`。
+- 相关接口：`GET /api/worlds`、`POST /api/worlds/{create|switch|rename|delete|backup|restore|backup-delete}`；
+  更新接口：`GET /api/update[?force=1]`、`POST /api/update/check`、`POST /api/update/run`。
 
 ### 本地控制台
 
@@ -279,18 +390,37 @@ cd fnos-app && ./build.sh && appcenter-cli install-fpk "$PWD/mc-ai.fpk"
 > 想恢复出生点保护的话，改回 `spawn-protection=16` 并重启，同时把 bot 的账号 `op` 掉即可
 > （OP 可以绕过出生点保护）：`docker exec minecraft-server rcon-cli op AIMI`
 
-### 2. 协议版本：要给 mineflayer 传 `1.21.8`
+### 2. 协议版本：现在 `server.version` 用 `26.1`（经 Via 协议桥连 26.4.1）
 
-服务器是 **1.21.7**，但 mineflayer 的 `testedVersions` 里没有 1.21.7
-（minecraft-data 里 1.21.7 的协议号还写错成了 767）。
-1.21.7 和 1.21.8 是**同一个协议号 772**，所以 `config.json` 里
-`"version": "1.21.8"` 能正常连上 1.21.7 的服务器。**别改成 1.21.7**，会被服务器拒绝：
+服务器是 **26.4.1**（协议 779），mineflayer 最高只支持到 **26.1**（协议 775），
+所以服务端通过 `ViaFabric + ViaVersion + ViaBackwards` 做协议翻译，`config.json` 里
+`"version": "26.1"` 能正常连上。手动改成 26.4.1 会提示 mineflayer 不支持；
+如果协议桥模组被删掉，bot 会被踢 `differentVersionError`。
 
+### 3. mineflayer 必须 ≥ 4.39.1
+
+26.3+ 服务端要求每个客户端 tick 末尾发送 `tick_end` 包。mineflayer 4.39.0 不发，
+进服约 1 秒后会被踢 `multiplayer.disconnect.invalid_player_movement`（见 mineflayer#4189）。
+本项目已升级到 **4.39.1**（`tick_end` 修复）；用协议桥连接新版本服务端也是同样要求。
+
+### 4. 面板需要 docker 权限 + systemd 常驻
+
+面板以 `deepseek-harness` 用户运行，要把该用户加入 `docker` 组（`usermod -aG docker deepseek-harness`），
+否则「模组 / 存档 / 启停服务器」都会报 `dial unix /var/run/docker.sock: permission denied`。
+已改为 systemd 常驻（`/etc/systemd/system/mc-ai.service`，开机自启、崩溃自动拉起）：
+
+```bash
+systemctl status mc-ai
+systemctl restart mc-ai
+journalctl -u mc-ai -f
 ```
-This server is version 1.21.7, you are using version 1.21
-```
 
-### 4. 用 RCON `/stop` 关服会"关不掉"（已修复）
+### 5. 空服暂停（pause-when-empty-seconds）
+
+26.4.1 的 `server.properties` 默认 `pause-when-empty-seconds=60`，空服 60 秒后会进入暂停状态，
+外部状态探测/首次连接容易超时。本机已设为 `0`。
+
+### 6. 用 RCON `/stop` 关服会"关不掉"（已修复）
 
 容器当初是用 `--restart unless-stopped` 起的（为了崩了能自动拉回来）。
 于是用 RCON `/stop` 让 java 退出后，**docker 会在 3 秒内把容器又拉起来**，
@@ -305,7 +435,7 @@ This server is version 1.21.7, you are using version 1.21
 
 改完之后关服从 79 秒（超时后强杀）变成 **2 秒正常收尾**。
 
-### 5. `pkill -f "xxx.js"` 会把自己也杀掉
+### 7. `pkill -f "xxx.js"` 会把自己也杀掉
 
 `pkill -f` 匹配的是完整命令行，而当前这条 bash 命令里就含这个字符串，
 所以它会先杀掉自己。用 `pkill -f "xxx[.]js"` 这种带字符类的写法来避免。
