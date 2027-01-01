@@ -491,7 +491,7 @@
             </div>
             <div class="note acc">
               修改保存后会自动保存并重启服务器（先存盘再停），玩家掉线约 30~90 秒。视距越大，服务器内存、带宽、CPU 压力越高；
-              玩家客户端的渲染距离也要设置到不小于 view-distance 才能看到更远。当前容器 Java 堆上限 6G。
+              玩家客户端的渲染距离也要设置到不小于 view-distance 才能看到更远。
             </div>
             <div class="row" style="justify-content:space-between">
               <span class="dim" id="sv-status" style="font-size:11.5px"></span>
@@ -1394,7 +1394,7 @@ async function loadViewSettings(showErr = true) {
     const d = await viewGet();
     $('#sv-view').value = d.viewDistance;
     $('#sv-sim').value = d.simulationDistance;
-    $('#sv-status').textContent = `当前：view-distance=${d.viewDistance} / simulation-distance=${d.simulationDistance}`;
+    $('#sv-status').textContent = `当前：view-distance=${d.viewDistance} / simulation-distance=${d.simulationDistance}` + (d.containerMemory ? ` · 容器内存上限 ${d.containerMemory}` : '');
     $('#sv-status').style.color = '';
   } catch (e) {
     if (showErr) toast('读取视距失败：' + e.message, 'err');
@@ -1411,7 +1411,7 @@ $('#sv-save').addEventListener('click', async () => {
   if (!Number.isInteger(v) || v < 3 || v > 32) return toast('view-distance 必须是 3~32 的整数', 'warn');
   if (!Number.isInteger(sim) || sim < 3 || sim > 32) return toast('simulation-distance 必须是 3~32 的整数', 'warn');
   if (v > 16) {
-    const ok = confirm(`view-distance=${v} 比较高，会明显增加服务器内存、带宽和 CPU 压力（当前 Java 堆上限 6G），且需要重启服务器。\n\n确定继续吗？`);
+    const ok = confirm(`view-distance=${v} 比较高，会明显增加服务器内存、带宽和 CPU 压力，且需要重启服务器。\n\n确定继续吗？`);
     if (!ok) return;
   } else if (!confirm(`保存为 view-distance=${v}、simulation-distance=${sim} 并重启服务器？\n\n玩家会掉线约 30~90 秒。`)) {
     return;

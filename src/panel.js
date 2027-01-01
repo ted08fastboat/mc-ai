@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { fork } from 'node:child_process';
 
 import { createWebUI } from './webui.js';
-import { createSysctl } from './sysctl.js';
+import { createSysctl, run } from './sysctl.js';
 import { createAddons } from './addons.js';
 import { createWorlds } from './worlds.js';
 import { createUpdater } from './updater.js';
@@ -654,9 +654,17 @@ const viewActions = {
     const props = await worlds.readServerProperties();
     const v = Number(props['view-distance'] ?? props['view_distance'] ?? 10);
     const sim = Number(props['simulation-distance'] ?? 10);
+    let containerMemory = '';
+    try {
+      const r = await run('docker', ['inspect', sysctl.container, '--format', '{{range .Config.Env}}{{println .}}{{end}}']);
+      if (r.ok) containerMemory = (String(r.stdout).match(/^MEMORY=(.+)$/m) || [])[1] || '';
+    } catch {
+      /* ignore */
+    }
     return {
       viewDistance: Number.isFinite(v) ? v : 10,
-      simulationDistance: Number.isFinite(sim) ? sim : 10
+      simulationDistance: Number.isFinite(sim) ? sim : 10,
+      containerMemory
     };
   },
   set: async ({ viewDistance, simulationDistance }) => {
