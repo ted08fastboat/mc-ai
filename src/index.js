@@ -124,7 +124,7 @@ function applyConfigLive(patch) {
 /* -------------------------------- 主流程 -------------------------------- */
 
 const cfg = loadConfig();
-const events = new EventLog(14);
+let events = new EventLog(14);
 const llm = new LLM(cfg.llm, log);
 
 let bot = null;
@@ -137,10 +137,33 @@ let reconnectDelay = cfg.bot.reconnectDelayMs;
 let shuttingDown = false;
 
 function createBot() {
+  // 先彻底废弃旧的 bot / Brain：旧任务绝不能在新连接上继续跑，
+  // 否则两个 Brain 会同时处理聊天、互相混入上下文，看起来就像精神分裂。
+  const oldBot = bot;
+  const oldBrain = brain;
+  bot = null;
+  brain = null;
+  if (oldBrain) {
+    try {
+      oldBrain.dispose();
+    } catch {
+      /* ignore */
+    }
+  }
+  if (oldBot) {
+    try {
+      oldBot.removeAllListeners();
+      oldBot.quit();
+    } catch {
+      /* ignore */
+    }
+  }
+
   botConnecting = true;
+  events = new EventLog(14);
   log(`🔌 连接服务器 ${cfg.server.host}:${cfg.server.port}（版本 ${cfg.server.version}），角色名 ${cfg.bot.username}`);
 
-  bot = mineflayer.createBot({
+  const thisBot = mineflayer.createBot({
     host: cfg.server.host,
     port: cfg.server.port,
     username: cfg.bot.username,
@@ -151,42 +174,57 @@ function createBot() {
     hideErrors: true,
     checkTimeoutInterval: 60000
   });
+  bot = thisBot;
 
-  bot.loadPlugin(pathfinder);
-  bot.loadPlugin(collectblock);
-  bot.loadPlugin(toolPlugin);
-  bot.loadPlugin(armorManager);
+  thisBot.loadPlugin(pathfinder);
+  thisBot.loadPlugin(collectblock);
+  thisBot.loadPlugin(toolPlugin);
+  thisBot.loadPlugin(armorManager);
 
-  brain = new Brain({ bot, llm, cfg, events, log });
-  setupEventLog(bot, events);
+  const thisEvents = events;
+  const thisBrain = new Brain({ bot: thisBot, llm, cfg, events: thisEvents, log });
+  brain = thisBrain;
+  setupEventLog(thisBot, thisEvents);
 
-  bot.once('spawn', () => {
+  thisBot.once('spawn', () => {
+    if (thisBot !== bot) return;
     reconnectDelay = cfg.bot.reconnectDelayMs;
     botConnected = true;
     botConnecting = false;
-    log(`✅ 已进入游戏！${shortStatus(bot)}`);
-    events.push('我进入了游戏');
+    log(`✅ 已进入游戏！${shortStatus(thisBot)}`);
+    thisEvents.push('我进入了游戏');
 
     // 寻路参数
-    const movements = new Movements(bot);
+    const movements = new Movements(thisBot);
     movements.canDig = true;
     movements.allow1by1towers = true;
     movements.maxDropDown = 4;
-    bot.pathfinder.setMovements(movements);
+    thisBot.pathfinder.setMovements(movements);
 
     setTimeout(() => {
-      log(`   状态: 生命 ${bot.health}/20, 饥饿 ${bot.food}/20, 维度 ${bot.game.dimension}`);
-      brain.say('我上线啦，有事在聊天栏跟我说～');
+      if (thisBot !== bot) return;
+      log(`   状态: 生命 ${thisBot.health}/20, 饥饿 ${thisBot.food}/20, 维度 ${thisBot.game.dimension}`);
+      thisBrain.say('我上线啦，有事在聊天栏跟我说～');
     }, 2500);
 
     startAutoBehaviors();
   });
 
-  bot.on('chat', (username, message) => {
+  thisBot.on('chat', (username, message, translate) => {
+    if (thisBot !== bot) return;
     // 先同步到控制面板（包括 bot 自己说的话），再决定要不要当成指令
-    toParent({ t: 'chat', username, message, self: username === bot.username });
-    if (username === bot.username) return;
-    events.push(`${username} 说：${message}`);
+    toParent({ t: 'chat', username, message, self: username === thisBot.username });
+    if (username === thisBot.username) return;
+
+    // 只把真正的玩家普通聊天当成指令：
+    // 服务端公告（[Rcon] ...）、命令反馈（[xxx: ...]）、地图 tellraw（如 version: v1.6.15）
+    // 的 translate 不是 <%s> %s，且发送者也不在在线玩家列表里。
+    const formatOk = translate === '<%s> %s' || translate === 'chat.type.text';
+    const knownPlayer = !!thisBot.players?.[username] && username !== 'Rcon' && username !== 'Server';
+    if (!formatOk || !knownPlayer) {
+      log(`   （忽略非玩家消息 ${username || '?'}: ${String(message).slice(0, 50)}）`);
+      return;
+    }
     log(`💬 <${username}> ${message}`);
 
     const owners = cfg.bot.owners || [];
@@ -204,37 +242,40 @@ function createBot() {
       text = text.slice(cfg.bot.chatPrefix.length).trim();
     }
     if (!text) return;
-    brain.submit(username, text);
+    thisBrain.submit(username, text);
   });
 
-  bot.on('whisper', (username, message) => {
-    if (username === bot.username) return;
+  thisBot.on('whisper', (username, message) => {
+    if (thisBot !== bot) return;
+    if (username === thisBot.username) return;
     log(`🤫 <${username}> 私聊我: ${message}`);
-    events.push(`${username} 私聊我：${message}`);
-    brain.submit(username, message);
+    thisBrain.submit(username, message);
   });
 
-  bot.on('death', () => {
+  thisBot.on('death', () => {
+    if (thisBot !== bot) return;
     log('💀 我死了，准备重生');
-    events.push('我死了');
+    thisEvents.push('我死了');
     setTimeout(() => {
       try {
-        bot.respawn();
+        if (thisBot === bot) thisBot.respawn();
       } catch {
         /* ignore */
       }
     }, 1200);
   });
 
-  bot.on('kicked', (reason) => {
+  thisBot.on('kicked', (reason) => {
+    if (thisBot !== bot) return;
     botConnected = false;
     botConnecting = false;
     const text = typeof reason === 'string' ? reason : JSON.stringify(reason);
     log(`👢 被服务器踢出: ${text}`);
-    events.push('我被踢出服务器');
+    thisEvents.push('我被踢出服务器');
   });
 
-  bot.on('error', (err) => {
+  thisBot.on('error', (err) => {
+    if (thisBot !== bot) return;
     const msg = err?.message || String(err);
     if (/ECONNREFUSED|EHOSTUNREACH|ETIMEDOUT|ENOTFOUND/.test(msg)) {
       log(`⚠️ 连接失败: ${msg}`);
@@ -243,9 +284,18 @@ function createBot() {
     }
   });
 
-  bot.on('end', (reason) => {
+  thisBot.on('end', (reason) => {
+    if (thisBot !== bot) return;
     botConnected = false;
     botConnecting = false;
+    // 断开时立刻取消当前任务和队列，避免旧任务在断线/重连期间继续跑
+    try {
+      thisBrain.dispose();
+    } catch {
+      /* ignore */
+    }
+    if (bot === thisBot) bot = null;
+    if (brain === thisBrain) brain = null;
     log(`🔌 连接结束（${reason || '未知原因'}）`);
     if (shuttingDown) return;
     if (reconnectPaused) {
@@ -272,7 +322,7 @@ let autoBehaviorTimer = null;
 function startAutoBehaviors() {
   if (autoBehaviorTimer) clearInterval(autoBehaviorTimer);
   autoBehaviorTimer = setInterval(async () => {
-    if (!bot?.entity) return;
+    if (!botConnected || !bot?.entity || !brain || brain.disposed) return;
 
     // 自动吃东西
     if (cfg.behavior.autoEat && bot.food !== undefined && bot.food < cfg.behavior.autoEatThreshold) {
@@ -375,6 +425,11 @@ let reconnectPaused = false;
 function pauseReconnect(reason) {
   reconnectPaused = true;
   log(`⏸  暂停重连${reason ? `（${reason}）` : ''}`);
+  try {
+    if (brain) brain.dispose();
+  } catch {
+    /* ignore */
+  }
   try {
     if (bot) bot.quit();
   } catch {

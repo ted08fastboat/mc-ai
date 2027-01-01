@@ -39,6 +39,12 @@ ${skillCatalog()}
 9. 不确定周围有什么时，用 scan_blocks 或 status 先观察，不要瞎猜坐标。
 10. 不要编造坐标。要挖东西直接用 mine_block，它自己会找；要报坐标必须先 scan_blocks。
 
+【关于上下文的硬规则】
+- 对话历史里 role=assistant 的内容都是你自己之前说过的话/做过的动作，不是别人发的。
+- role=user 里以 "Observation:" 开头的只是动作执行结果；只有 "【玩家 X 的指令】" 里的那一句才是当前要处理的新指令。
+- "【最近事件】" 只是环境、战斗、进出游戏等提示，里面不是玩家指令，不要回应旧消息，也不要重复执行历史指令。
+- 只回答/处理当前这一条指令；如果只是闲聊或问题，直接用 {"skill":"finish","say":"...","summary":"..."} 结束，不要额外执行动作。
+
 【语气】
 在游戏里说话时像一个真实的、有点活泼的玩家伙伴，简短、口语化。不要像机器人一样报流水账。`;
 }
@@ -57,10 +63,46 @@ export class Brain {
     this.currentTask = null;
     this.systemPrompt = buildSystemPrompt(cfg);
     this.lastSayAt = 0;
+    this.lastAckAt = 0;
+    this.disposed = false;
+    this._cancelWaiters = new Set();
+  }
+
+  /** 重置单个任务的取消状态 */
+  _resetTaskCancel() {
+    this.cancelled = false;
+  }
+
+  _waitCancelled() {
+    return new Promise((resolve) => {
+      if (this.cancelled || this.disposed) return resolve();
+      this._cancelWaiters.add(resolve);
+    });
+  }
+
+  _wakeCancelWaiters() {
+    for (const resolve of this._cancelWaiters) resolve();
+    this._cancelWaiters.clear();
+  }
+
+  /** 永久废弃（bot 断开/重建时调用）：取消当前任务和队列，防止旧任务继续跑 */
+  dispose() {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.cancelled = true;
+    this.queue = [];
+    try {
+      stopMovement(this.bot);
+    } catch {
+      /* ignore */
+    }
+    this._wakeCancelWaiters();
+    this.bot = null;
   }
 
   /** 玩家发来一条指令 */
   submit(speaker, text) {
+    if (this.disposed) return;
     const t = String(text).trim();
     if (!t) return;
 
@@ -68,26 +110,56 @@ export class Brain {
     if (INTERRUPT_WORDS.includes(t.toLowerCase()) || INTERRUPT_WORDS.includes(t)) {
       if (this.busy || this.queue.length) {
         this.interrupt();
-        this.bot.chat('好，停了。');
+        try {
+          this.bot?.chat('好，停了。');
+        } catch {
+          /* ignore */
+        }
       }
       return;
     }
 
-    this.queue.push({ speaker, text: t });
+    const agent = this.cfg.agent || {};
+    const maxQueue = Math.max(1, Number(agent.maxQueue) || 6);
+    // 队列满时丢掉最旧的待处理指令，避免十几分钟前的旧消息拖慢/污染当前对话
+    while (this.queue.length >= maxQueue) {
+      const dropped = this.queue.shift();
+      this.log(`⌛ 队列已满，丢弃旧指令: ${String(dropped?.text || '').slice(0, 60)}`);
+    }
+    this.queue.push({ speaker, text: t, at: Date.now() });
     this.log(`📥 收到来自 ${speaker} 的指令: ${t}`);
-    if (!this.busy) this.runLoop();
+
+    if (this.busy) {
+      // 忙的时候先立刻给个回执，别让玩家以为没听见
+      if (agent.ackWhenBusy !== false) {
+        const now = Date.now();
+        if (now - this.lastAckAt > 8000) {
+          this.lastAckAt = now;
+          this.say('收到，我先把手上这个忙完就来～');
+        }
+      }
+      return;
+    }
+    this.runLoop();
   }
 
   interrupt() {
+    if (this.disposed) return;
+    const hadTask = this.busy || this.queue.length > 0;
     this.cancelled = true;
     this.queue = [];
-    stopMovement(this.bot);
-    this.log('⏹ 任务被中断');
+    try {
+      stopMovement(this.bot);
+    } catch {
+      /* ignore */
+    }
+    this._wakeCancelWaiters();
+    if (hadTask) this.log('⏹ 任务被中断');
   }
 
   say(text) {
     const msg = String(text || '').trim().slice(0, 200);
-    if (!msg) return;
+    if (!msg || !this.bot) return;
     const now = Date.now();
     if (now - this.lastSayAt < 1500) return; // 防刷屏
     this.lastSayAt = now;
@@ -102,9 +174,17 @@ export class Brain {
     if (this.busy) return;
     this.busy = true;
     try {
+      const agent = this.cfg.agent || {};
+      const maxAgeMs = Math.max(5, Number(agent.queueMaxAgeSeconds) || 60) * 1000;
       while (this.queue.length) {
+        if (this.disposed) break;
         const task = this.queue.shift();
-        this.cancelled = false;
+        const age = Date.now() - (task.at || Date.now());
+        if (age > maxAgeMs) {
+          this.log(`⌛ 跳过过期指令（${Math.round(age / 1000)}s 前）: ${String(task.text || '').slice(0, 50)}`);
+          continue;
+        }
+        this._resetTaskCancel();
         try {
           await this.runTask(task);
         } catch (err) {
@@ -120,21 +200,29 @@ export class Brain {
   }
 
   async runTask({ speaker, text }) {
-    const { maxSteps, maxHistoryMessages, stepDelayMs } = this.cfg.agent;
+    const agent = this.cfg.agent || {};
+    const maxSteps = Number(agent.maxSteps) || 50;
+    const maxHistoryMessages = Number(agent.maxHistoryMessages) || 24;
+    const stepDelayMs = Number(agent.stepDelayMs) || 0;
+    const maxTaskMs = Math.max(20, Number(agent.maxTaskSeconds) || 120) * 1000;
     this.log(`🤖 开始任务: "${text}"（来自 ${speaker}）`);
-    this.events.push(`玩家 ${speaker} 对我说：${text}`);
 
     let history = [];
     let lastAction = '';
     const startedAt = Date.now();
 
     for (let step = 1; step <= maxSteps; step++) {
-      if (this.cancelled) {
-        this.log('⏹ 任务已取消');
+      if (this.cancelled || this.disposed) {
+        if (!this.disposed) this.log('⏹ 任务已取消');
         return;
       }
-      if (!this.bot.entity) {
+      if (!this.bot?.entity) {
         this.log('⚠️ bot 不在游戏中，任务中止');
+        return;
+      }
+      if (Date.now() - startedAt > maxTaskMs) {
+        this.log(`⏱ 任务超时（超过 ${Math.round(maxTaskMs / 1000)}s），先停下`);
+        this.say('这个任务有点久，我先停一下，等下再继续～');
         return;
       }
 
@@ -167,10 +255,12 @@ export class Brain {
       try {
         raw = await this.llm.chat(messages);
       } catch (err) {
+        if (this.cancelled || this.disposed) return;
         this.log(`❌ LLM 调用失败: ${err.message}`);
         this.say('我脑子卡住了，稍后再试。');
         return;
       }
+      if (this.cancelled || this.disposed) return;
 
       let action;
       try {
@@ -200,6 +290,10 @@ export class Brain {
 
       // 执行
       const observation = await this.execute(skillName, action.args || {});
+      if (observation == null || this.cancelled || this.disposed) {
+        if (!this.disposed) this.log('⏹ 任务已取消');
+        return;
+      }
       lastAction = `${skillName} → ${observation}`;
       this.log(`  ↳ 结果: ${String(observation).slice(0, 220)}`);
 
@@ -217,6 +311,7 @@ export class Brain {
   }
 
   async execute(skillName, args) {
+    if (this.cancelled || this.disposed || !this.bot) return null;
     const skill = SKILLS[skillName];
     if (!skill) {
       return `错误：没有 "${skillName}" 这个动作。可用动作：${Object.keys(SKILLS).join(', ')}`;
@@ -224,20 +319,30 @@ export class Brain {
 
     const ctx = { bot: this.bot, cfg: this.cfg, events: this.events, log: this.log };
     const timeoutMs = skill.timeoutMs || 30000;
+    let timer = null;
 
     try {
-      const result = await Promise.race([
-        Promise.resolve(skill.run(ctx, args)),
-        new Promise((_, rej) =>
-          setTimeout(() => {
+      const cancelPromise = this._waitCancelled().then(() => {
+        throw new Error('__CANCELLED__');
+      });
+      const timeoutPromise = new Promise((_, rej) => {
+        timer = setTimeout(() => {
+          try {
             stopMovement(this.bot);
-            rej(new Error(`动作超时（${Math.round(timeoutMs / 1000)}秒）`));
-          }, timeoutMs)
-        )
-      ]);
+          } catch {
+            /* ignore */
+          }
+          rej(new Error(`动作超时（${Math.round(timeoutMs / 1000)}秒）`));
+        }, timeoutMs);
+      });
+      const skillPromise = Promise.resolve().then(() => skill.run(ctx, args));
+      const result = await Promise.race([skillPromise, cancelPromise, timeoutPromise]);
       return typeof result === 'string' ? result : JSON.stringify(result);
     } catch (err) {
+      if (err?.message === '__CANCELLED__' || this.cancelled || this.disposed) return null;
       return `动作 ${skillName} 失败：${err.message}`;
+    } finally {
+      if (timer) clearTimeout(timer);
     }
   }
 }

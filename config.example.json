@@ -9,7 +9,7 @@
     "username": "AIMI",
     "auth": "offline",
     "owners": [],
-    "requireMention": false,
+    "requireMention": true,
     "chatPrefix": "",
     "respondToAll": true,
     "allowServerCommands": false,
@@ -29,7 +29,11 @@
   "agent": {
     "maxSteps": 50,
     "maxHistoryMessages": 24,
-    "stepDelayMs": 250
+    "stepDelayMs": 250,
+    "maxTaskSeconds": 120,
+    "queueMaxAgeSeconds": 60,
+    "maxQueue": 6,
+    "ackWhenBusy": true
   },
   "behavior": {
     "autoEat": true,
