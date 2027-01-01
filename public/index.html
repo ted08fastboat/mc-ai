@@ -479,6 +479,31 @@
         </div>
 
         <div class="card">
+          <h3>🔭 服务器视距</h3>
+          <div class="body" style="display:flex;flex-direction:column;gap:10px">
+            <div class="field">
+              <span class="lbl">视距 view-distance <small>3~32，玩家能看到的区块范围</small></span>
+              <input type="number" id="sv-view" min="3" max="32" step="1" value="14">
+            </div>
+            <div class="field">
+              <span class="lbl">模拟距离 simulation-distance <small>3~32，刷怪/实体 tick 范围</small></span>
+              <input type="number" id="sv-sim" min="3" max="32" step="1" value="10">
+            </div>
+            <div class="note acc">
+              修改保存后会自动保存并重启服务器（先存盘再停），玩家掉线约 30~90 秒。视距越大，服务器内存、带宽、CPU 压力越高；
+              玩家客户端的渲染距离也要设置到不小于 view-distance 才能看到更远。当前容器 Java 堆上限 6G。
+            </div>
+            <div class="row" style="justify-content:space-between">
+              <span class="dim" id="sv-status" style="font-size:11.5px"></span>
+              <div class="row">
+                <button class="btn sm" id="sv-refresh">↺ 读取当前值</button>
+                <button class="btn primary" id="sv-save">保存并重启</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
           <h3>玩家权限（OP） <span class="pill" id="pl-badge">—</span></h3>
           <div class="body" style="display:flex;flex-direction:column;gap:10px">
             <div class="row">
@@ -1342,6 +1367,76 @@ function ensureModelsDetected() {
   }
 }
 
+/* ============================ 服务器视距设置 ============================ */
+const viewApi = (p) => `/api/server/view${p}${TOKEN ? (p.includes('?') ? '&' : '?') + 'token=' + encodeURIComponent(TOKEN) : ''}`;
+async function viewGet() {
+  const r = await fetch(viewApi(''), { headers: { Accept: 'application/json' } });
+  const j = await r.json().catch(() => ({ ok: false, error: 'HTTP ' + r.status }));
+  if (!j.ok) throw new Error(j.error || '请求失败');
+  return j;
+}
+async function viewPost(body) {
+  const r = await fetch(viewApi(''), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body || {})
+  });
+  const j = await r.json().catch(() => ({ ok: false, error: 'HTTP ' + r.status }));
+  if (!j.ok) throw new Error(j.error || '请求失败');
+  return j;
+}
+
+let viewBusy = false;
+
+async function loadViewSettings(showErr = true) {
+  if (viewBusy) return;
+  try {
+    const d = await viewGet();
+    $('#sv-view').value = d.viewDistance;
+    $('#sv-sim').value = d.simulationDistance;
+    $('#sv-status').textContent = `当前：view-distance=${d.viewDistance} / simulation-distance=${d.simulationDistance}`;
+    $('#sv-status').style.color = '';
+  } catch (e) {
+    if (showErr) toast('读取视距失败：' + e.message, 'err');
+    $('#sv-status').textContent = '读取失败：' + e.message;
+    $('#sv-status').style.color = 'var(--warn)';
+  }
+}
+
+$('#sv-refresh').addEventListener('click', () => loadViewSettings());
+$('#sv-save').addEventListener('click', async () => {
+  if (viewBusy) return toast('正在应用视距设置，请稍候', 'warn');
+  const v = Number($('#sv-view').value);
+  const sim = Number($('#sv-sim').value);
+  if (!Number.isInteger(v) || v < 3 || v > 32) return toast('view-distance 必须是 3~32 的整数', 'warn');
+  if (!Number.isInteger(sim) || sim < 3 || sim > 32) return toast('simulation-distance 必须是 3~32 的整数', 'warn');
+  if (v > 16) {
+    const ok = confirm(`view-distance=${v} 比较高，会明显增加服务器内存、带宽和 CPU 压力（当前 Java 堆上限 6G），且需要重启服务器。\n\n确定继续吗？`);
+    if (!ok) return;
+  } else if (!confirm(`保存为 view-distance=${v}、simulation-distance=${sim} 并重启服务器？\n\n玩家会掉线约 30~90 秒。`)) {
+    return;
+  }
+  viewBusy = true;
+  $('#sv-save').disabled = true;
+  $('#sv-refresh').disabled = true;
+  $('#sv-status').style.color = '';
+  $('#sv-status').textContent = `正在保存并重启服务器（view=${v}, sim=${sim}）…`;
+  try {
+    const r = await viewPost({ viewDistance: v, simulationDistance: sim });
+    toast(r.message || '视距已更新并重启', 'ok');
+    addLog(`[${new Date().toLocaleTimeString('zh-CN', { hour12: false })}] 🔭 ${r.message || `view-distance=${v}, simulation-distance=${sim}`}`);
+    await loadViewSettings(false);
+  } catch (e) {
+    toast('保存视距失败：' + e.message, 'err');
+    $('#sv-status').style.color = 'var(--warn)';
+    $('#sv-status').textContent = '保存失败：' + e.message;
+  } finally {
+    viewBusy = false;
+    $('#sv-save').disabled = false;
+    $('#sv-refresh').disabled = false;
+  }
+});
+
 /* ============================ 玩家权限（OP） ============================ */
 const playersApi = (p) => `/api/players${p}${TOKEN ? (p.includes('?') ? '&' : '?') + 'token=' + encodeURIComponent(TOKEN) : ''}`;
 async function playersGet(p) {
@@ -1796,7 +1891,7 @@ document.querySelectorAll('.tabs button').forEach(b => {
     document.querySelectorAll('.panel').forEach(p => p.classList.toggle('active', p.id === 'tab-' + b.dataset.tab));
     if (b.dataset.tab === 'addons') loadAddons(false);   // 每次进来刷新一下
     if (b.dataset.tab === 'worlds') loadWorlds(false);
-    if (b.dataset.tab === 'system') { loadUpdate(false); loadPlayers(false); }
+    if (b.dataset.tab === 'system') { loadUpdate(false); loadPlayers(false); loadViewSettings(false); }
   });
 });
 

@@ -346,6 +346,17 @@ cd fnos-app && ./build.sh && appcenter-cli install-fpk "$PWD/mc-ai.fpk"
 - 手动更新还可选“强制更新”（bot 不兼容时二次确认）；`?reinstall` 可在同版本下重新部署容器做演练。
 
 
+
+### 服务器视距设置
+
+「🖥 系统」页的 **🔭 服务器视距** 卡片可以读取/修改：
+
+- `view-distance`：3~32，玩家能看到的区块范围（客户端实际渲染距离还要看客户端自己的渲染距离设置）；
+- `simulation-distance`：3~32，刷怪/实体 tick 范围。
+
+点「保存并重启」会写入 `/data/server.properties` 并自动优雅重启服务器（存盘→停服→启服→等就绪→按存档绑定自动拉起 bot）。
+对应接口：`GET /api/server/view`、`POST /api/server/view { viewDistance, simulationDistance }`。
+
 ### 机器人调教（上下文与响应延迟）
 
 - **只响应真正的玩家聊天**：忽略 RCON / 系统公告 / 命令反馈 / 地图 tellraw，避免把系统消息当成玩家指令。

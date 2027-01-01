@@ -647,6 +647,44 @@ const playerActions = {
     })
 };
 
+/* ------------------------------ 服务器视距设置 ------------------------------ */
+
+const viewActions = {
+  get: async () => {
+    const props = await worlds.readServerProperties();
+    const v = Number(props['view-distance'] ?? props['view_distance'] ?? 10);
+    const sim = Number(props['simulation-distance'] ?? 10);
+    return {
+      viewDistance: Number.isFinite(v) ? v : 10,
+      simulationDistance: Number.isFinite(sim) ? sim : 10
+    };
+  },
+  set: async ({ viewDistance, simulationDistance }) => {
+    const v = Number(viewDistance);
+    const sim = Number(simulationDistance);
+    if (!Number.isInteger(v) || v < 3 || v > 32) throw new Error('view-distance 必须是 3~32 的整数');
+    if (!Number.isInteger(sim) || sim < 3 || sim > 32) throw new Error('simulation-distance 必须是 3~32 的整数');
+    return exclusive(async () => {
+      await worlds.updateServerProperties({
+        'view-distance': String(v),
+        'simulation-distance': String(sim)
+      });
+      log(`🔭 视距设置已写入：view-distance=${v}, simulation-distance=${sim}，正在重启服务器…`);
+      broadcast({ type: 'toast', level: 'info', text: `正在应用视距 ${v}/${sim} 并重启服务器…` });
+      await parkBot('调整视距');
+      await sysctl.stopServer();
+      await applyWorldResourcePack(await worlds.getLevelName().catch(() => ''));
+      await sysctl.startServer();
+      const ready = await sysctl.waitReady({ timeoutMs: 240000 });
+      const botStarted = await ensureBotForCurrentWorld('调整视距');
+      await pollServer();
+      const msg = `视距已保存并重启：view-distance=${v}，simulation-distance=${sim}${ready ? '' : '（等待就绪超时）'}`;
+      log(`✅ ${msg}`);
+      return { viewDistance: v, simulationDistance: sim, ready, botStarted, message: msg };
+    });
+  }
+};
+
 /* ------------------------------ 服务端更新 ------------------------------ */
 
 const updater = createUpdater({
@@ -740,6 +778,7 @@ webui = createWebUI({
     updater: updaterActions,
     models: (opts = {}) => listModels(cfg.llm, opts),
     players: playerActions,
+    serverView: viewActions,
 
     submit: (text) => {
       if (!sendToBot({ t: 'cmd', text })) {

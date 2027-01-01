@@ -61,6 +61,10 @@ export function createWebUI({ cfg, log, getState, actions }) {
       handlePlayers(req, res, url);
       return;
     }
+    if (url.pathname === '/api/server/view') {
+      handleServerView(req, res, url);
+      return;
+    }
 
     let rel = url.pathname === '/' ? '/index.html' : url.pathname;
 
@@ -350,6 +354,29 @@ export function createWebUI({ cfg, log, getState, actions }) {
       return json(res, 404, { ok: false, error: `未知接口 ${route}` });
     } catch (err) {
       log(`❌ 玩家权限操作失败: ${err.message}`);
+      return json(res, 400, { ok: false, error: err.message });
+    }
+  }
+
+  /* ------------------------------ 视距设置 API ------------------------------ */
+
+  /** GET /api/server/view 读取；POST /api/server/view { viewDistance, simulationDistance } 保存并重启 */
+  async function handleServerView(req, res, url) {
+    const view = actions.serverView;
+    if (!view) return json(res, 501, { ok: false, error: '视距设置功能未启用' });
+    try {
+      if (req.method === 'GET') {
+        return json(res, 200, { ok: true, ...(await view.get()) });
+      }
+      if (req.method !== 'POST') return json(res, 405, { ok: false, error: '只支持 GET / POST' });
+      const body = await readJson(req);
+      if (body.viewDistance === undefined || body.simulationDistance === undefined) {
+        return json(res, 400, { ok: false, error: '缺少 viewDistance / simulationDistance' });
+      }
+      const r = await view.set({ viewDistance: body.viewDistance, simulationDistance: body.simulationDistance });
+      return json(res, 200, { ok: true, ...r });
+    } catch (err) {
+      log(`❌ 视距设置失败: ${err.message}`);
       return json(res, 400, { ok: false, error: err.message });
     }
   }

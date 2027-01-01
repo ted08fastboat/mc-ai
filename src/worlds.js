@@ -379,6 +379,19 @@ done
 
   /* ------------------------------ server.properties 键值更新 ------------------------------ */
 
+  /** 读取 /data/server.properties 为键值对象（忽略注释与空行） */
+  async function readServerProperties() {
+    const r = await shIn(`cat /data/server.properties 2>/dev/null || true`, { timeout: 30000 });
+    if (!r.ok) throw new Error(`读取 server.properties 失败: ${(r.stderr || r.error || '').trim().slice(0, 200)}`);
+    const out = {};
+    for (const line of String(r.stdout || '').split(/\r?\n/)) {
+      if (!line || line.trim().startsWith('#')) continue;
+      const i = line.indexOf('=');
+      if (i > 0) out[line.slice(0, i)] = line.slice(i + 1);
+    }
+    return out;
+  }
+
   /** 读写 /data/server.properties 中的若干键（值传空字符串则设为空，传 null 则删除该键） */
   async function updateServerProperties(patch) {
     const cur = await shIn(`cat /data/server.properties 2>/dev/null || true`);
@@ -475,6 +488,7 @@ printf 'OK\\t%s\\n' "$top"
     list,
     getLevelName,
     setLevelName,
+    readServerProperties,
     updateServerProperties,
     dirExists,
     assertWorld,
