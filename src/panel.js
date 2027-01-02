@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { fork } from 'node:child_process';
 
 import { policy, waitForBot } from './update-policy.js';
+import { createMonitor } from './latency.js';
 import { createPoller } from './poll.js';
 import { createWebUI } from './webui.js';
 import { createSysctl, run } from './sysctl.js';
@@ -663,6 +664,7 @@ const worldActions = {
 
 const playerActions = {
   list: () => players.list(),
+  detail: name => players.detail(name),
   op: (name) =>
     exclusive(async () => {
       const r = await players.op(name);
@@ -761,22 +763,38 @@ const updaterActions = {
   }
 };
 
+const measure = createMonitor({container:sysctl.container, port:cfg.server?.port || 25565});
+let monitorVisible = false;
 const poller = createPoller({ read: readServer });
+function onPresence(visible, monitor) {
+  const opened = monitor && !monitorVisible;
+  monitorVisible = monitor;
+  // 首个前台窗口由 presence 负责立即刷新。其余窗口共享同一份数据。
+  const pending = poller.presence(visible);
+  if (opened && !pending && Date.now() - (serverInfo.monitor?.at || 0) > 1500) poller.poll();
+}
 function pollServer() { return poller.poll(); }
 async function readServer(withPlayers) {
   try {
     const st = await sysctl.status();
-    const players = st.running && withPlayers ? await sysctl.players() : null;
-    serverInfo = { ...st, players, container: sysctl.container };
+    const active = st.running && withPlayers;
+    const [players, monitor] = await Promise.all([
+      active ? sysctl.players() : null,
+      active && monitorVisible ? measure(st.startedAt).catch(() => null) : null
+    ]);
+    serverInfo = { ...st, players, monitor, checkedAt:Date.now(), container:sysctl.container };
   } catch (err) {
-    serverInfo = { ...serverInfo, error: err.message };
+    serverInfo = { ...serverInfo, players:null, monitor:null, error: err.message };
   }
 }
 
 /* ------------------------------ 状态 ------------------------------ */
 
 function getState() {
+  const tab = botState().online ? (lastBotState?.tab || []) : [];
   return {
+    now: Date.now(),
+    tab: monitorVisible ? tab : tab.map(({history, ...entry}) => entry),
     bot: lastBotState?.bot || { online: false },
     busy: !!lastBotState?.busy,
     queue: lastBotState?.queue || 0,
@@ -807,7 +825,7 @@ if (!lock.ok) {
 log('=== MC-AI 控制面板启动 ===');
 
 webui = createWebUI({
-  onPresence: poller.presence,
+  onPresence,
   cfg,
   log,
   getState,

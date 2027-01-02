@@ -19,8 +19,9 @@ test('未登录、会话、来源检查、改密、失效、退出与登录限�
   assert.throws(() => createAuth({file}))
   writeRecord(await createRecord(password),file)
   const auth = createAuth({ file, now: () => clock })
-  const ui = createWebUI({ auth, cfg:{web:{host:'127.0.0.1', port:0}}, log(){}, getState:()=>({}),
-    actions:{skillList:()=>[], getSafeConfig:()=>({}),updater:{currentJob:()=>({running:false})}} })
+  const monitors = []
+  const ui = createWebUI({ auth, onPresence:(v,m) => monitors.push([v,m]), cfg:{web:{host:'127.0.0.1', port:0}}, log(){}, getState:()=>({}),
+    actions:{skillList:()=>[], getSafeConfig:()=>({}),players:{detail:async name=>({name,health:20})},updater:{currentJob:()=>({running:false})}} })
   t.after(() => { ui.close(); fs.rmSync(dir,{recursive:true,force:true}) })
   await once(ui.server, 'listening')
   const base = 'http://127.0.0.1:' + ui.server.address().port
@@ -42,10 +43,13 @@ test('未登录、会话、来源检查、改密、失效、退出与登录限�
   assert.match(loginPage,/autocomplete="current-password"/)
   assert.doesNotMatch(loginPage,/id="chatlog"/)
   assert.equal((await get('/api/update/job')).status,401)
+  assert.equal((await get('/api/players/detail?name=River')).status,401)
   assert.equal((await get('/mc-ai.fpk')).status,401)
   assert.equal((await post('/auth/login',{username:'admin',password},'','http://invalid.test')).status,403)
   const cookie = await login(password)
   assert.equal((await get('/api/update/job',cookie)).status,200)
+  const status = await get('/api/players/detail?name=River',cookie)
+  assert.deepEqual(await status.json(),{ok:true,detail:{name:'River',health:20}})
   const panel = await get('/?tab=system&view=update',cookie)
   assert.equal(panel.status,200)
   assert.equal(panel.headers.get('cache-control'),'no-store')
@@ -69,6 +73,17 @@ test('未登录、会话、来源检查、改密、失效、退出与登录限�
   const ws = socket(cookie)
   const [data] = await once(ws,'message')
   assert.equal(JSON.parse(data).type,'hello')
+  assert.deepEqual(monitors.at(-1),[true,false])
+  async function view(visible,monitor) {
+    const message = once(ws,'message')
+    ws.send(JSON.stringify({type:'visibility',visible,monitor}))
+    ws.send(JSON.stringify({type:'ping'}))
+    await message
+    assert.deepEqual(monitors.at(-1),[visible,visible && monitor])
+  }
+  await view(true,true)
+  await view(false,true)
+  await view(true,false)
   const closed = once(ws,'close')
   assert.equal((await post('/auth/password',{password,newPassword},cookie)).status,200)
   assert.equal((await closed)[0],4001)

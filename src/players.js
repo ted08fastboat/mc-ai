@@ -11,7 +11,57 @@ import { run } from './sysctl.js';
 
 const NAME_RE = /^[A-Za-z0-9_]{1,16}$/;
 
-export function createPlayers({ container, log = () => {} }) {
+// 只读取管理页上使用的六个标量/坐标字段，不获取玩家完整 NBT 或背包。
+const READ_DETAIL = [
+  'for f in Health foodLevel XpLevel Dimension Pos playerGameType; do',
+  '  printf "%s " "$f"',
+  '  rcon-cli "data get entity $1 $f" || exit 1',
+  '  echo',
+  'done'
+].join('\n');
+
+export function parsePlayerDetail(text, name) {
+  const data = new Map();
+  for (const line of text.replace(/\x1b\[[0-9;]*m/g, '').split(/\r?\n/)) {
+    const m = line.match(/^(\w+)\s+(\w+) has the following entity data:\s*(.+)$/);
+    if (m && m[2] === name) data.set(m[1], m[3].trim());
+  }
+  const scalar = raw => {
+    if (!/^-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?[dfbsL]?$/i.test(raw ?? '')) return null;
+    const n = Number(raw.replace(/[dfbsL]$/i, ''));
+    return Number.isFinite(n) ? n : null;
+  };
+  const pos = data.get('Pos')?.match(/^\[(.+)\]$/)?.[1].split(',').map(n => scalar(n.trim()));
+  const result = {
+    health:scalar(data.get('Health')), food:scalar(data.get('foodLevel')),
+    level:scalar(data.get('XpLevel')), mode:scalar(data.get('playerGameType')),
+    dimension:data.get('Dimension')?.match(/^"([a-z0-9_./:-]+)"$/i)?.[1].replace(/^minecraft:/,'') ?? null,
+    position:pos?.length === 3 && pos.every(Number.isFinite) ? pos.map(n => +n.toFixed(1)) : null
+  };
+  if (Object.values(result).every(x => x === null)) throw Error('无法读取状态，请确认玩家仍在线');
+  return result;
+}
+
+export function createPlayers({ container, log = () => {}, execute = run }) {
+  const details = new Map();
+  async function detail(raw) {
+    const name = cleanName(raw);
+    const at = Date.now();
+    for (const [key, entry] of details) {
+      if (at > entry.until) details.delete(key);
+    }
+    if (details.has(name)) return details.get(name).promise;
+    if (details.size >= 6) throw Error('查询过于频繁，请稍后重试');
+    const entry = { until:Infinity };
+    entry.promise = execute('docker', ['exec', container, 'sh', '-c', READ_DETAIL, 'player-detail', name],
+      { timeout:6000, maxBuffer:16384 }).then(r => {
+        if (!r.ok) throw Error('服务器无法读取玩家状态');
+        return { name, ...parsePlayerDetail(r.stdout, name), at:Date.now() };
+      }).finally(() => { entry.until = Date.now() + 3000; });
+    details.set(name, entry);
+    return entry.promise;
+  }
+
   async function inspectRaw() {
     const r = await run('docker', ['inspect', container]);
     if (!r.ok) {
@@ -154,5 +204,5 @@ export function createPlayers({ container, log = () => {} }) {
     };
   }
 
-  return { list, op, deop, cleanName };
+  return { list, detail, op, deop, cleanName };
 }

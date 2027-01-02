@@ -35,7 +35,8 @@ export function createWebUI({ cfg, log, getState, actions, auth = createAuth(), 
     for (const ws of clients) if (!sid || ws.sid === sid) ws.close(4001, 'login required');
   }
   function presence() {
-    onPresence([...clients].some(ws => ws.visible && ws.readyState === 1));
+    const visible = [...clients].filter(ws => ws.visible && ws.readyState === 1);
+    onPresence(visible.length > 0, visible.some(ws => ws.monitor));
   }
   const server = http.createServer((req, res) => {
     let url;
@@ -372,6 +373,7 @@ export function createWebUI({ cfg, log, getState, actions, auth = createAuth(), 
   /**
    * /api/players/*
    *   GET  /api/players            管理员列表 + 在线玩家
+   *   GET  /api/players/detail?name=…     按需读取在线玩家状态
    *   POST /api/players/op    { name }   赋予管理员权限
    *   POST /api/players/deop  { name }   取消管理员权限
    */
@@ -380,6 +382,10 @@ export function createWebUI({ cfg, log, getState, actions, auth = createAuth(), 
     if (!players) return json(res, 501, { ok: false, error: '玩家权限功能未启用' });
     const route = url.pathname.replace(/^\/api\/players\/?/, '');
     try {
+      if (req.method === 'GET' && route === 'detail') {
+        const detail = await players.detail(url.searchParams.get('name'));
+        return json(res, 200, {ok:true, detail});
+      }
       if (req.method === 'GET' && (route === '' || route === 'list')) {
         return json(res, 200, { ok: true, ...(await players.list()) });
       }
@@ -459,6 +465,7 @@ export function createWebUI({ cfg, log, getState, actions, auth = createAuth(), 
         msg = JSON.parse(raw.toString());
         if (msg?.type === 'visibility') {
           ws.visible = !!msg.visible;
+          ws.monitor = msg.monitor === true;
           presence();
           return;
         }

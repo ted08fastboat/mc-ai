@@ -13,6 +13,7 @@ import toolPkg from 'mineflayer-tool';
 import armorManager from 'mineflayer-armor-manager';
 
 import { LLM } from './llm.js';
+import { watchLatency } from './latency.js';
 import { EventLog, setupEventLog, shortStatus, snapshot } from './state.js';
 import { Brain } from './brain.js';
 import { sleep } from './skills.js';
@@ -132,6 +133,7 @@ let brain = null;
 /** bot 是否真的在游戏里。断开后 bot.entity 仍是旧值，不能拿它当判据 */
 let botConnected = false;
 /** 正在建立连接（还没 spawn，也还没 end） */
+let tabList = () => [];
 let botConnecting = false;
 let reconnectDelay = cfg.bot.reconnectDelayMs;
 let shuttingDown = false;
@@ -175,6 +177,16 @@ function createBot() {
     checkTimeoutInterval: 60000
   });
   bot = thisBot;
+  const readTab = watchLatency(thisBot);
+  let latencyReady = false;
+  tabList = () => {
+    const rows = readTab();
+    if (!latencyReady && rows.some(r => r.ping !== null)) {
+      latencyReady = true;
+      log('已收到游戏内玩家延迟数据');
+    }
+    return rows;
+  };
 
   thisBot.loadPlugin(pathfinder);
   thisBot.loadPlugin(collectblock);
@@ -454,6 +466,7 @@ function resumeReconnect() {
 function currentState() {
   return {
     bot: botConnected && bot ? snapshot(bot) : { online: false },
+    tab: botConnected && bot ? tabList() : [],
     busy: !!brain?.busy,
     queue: brain?.queue?.length || 0,
     task: brain?.currentTask || null,
