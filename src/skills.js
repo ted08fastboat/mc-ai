@@ -34,6 +34,7 @@ function withTimeout(promise, ms, onTimeout) {
 }
 
 function stopMovement(bot) {
+  try { bot.clearControlStates?.(); } catch {}
   try {
     bot.pathfinder.stop();
   } catch {
@@ -123,7 +124,8 @@ async function equipWeapon(bot) {
 }
 
 /** 挖掉一个方块（先走近、再看、换工具、挖） */
-async function digBlock(bot, block, timeoutMs = 30000) {
+async function digBlock(bot, block, signal, timeoutMs = 30000) {
+  signal?.throwIfAborted();
   if (!block || block.name === 'air' || block.boundingBox === 'empty') {
     throw new Error('目标不是可挖的方块');
   }
@@ -143,12 +145,16 @@ async function digBlock(bot, block, timeoutMs = 30000) {
   const dist = bot.entity.position.distanceTo(block.position);
   if (dist > 4.6) throw new Error(`走不到方块旁边（还有 ${r1(dist)}m）`);
 
+  signal?.throwIfAborted();
   await bot.lookAt(block.position.offset(0.5, 0.5, 0.5), true);
+  signal?.throwIfAborted();
   await equipToolFor(bot, block);
+  signal?.throwIfAborted();
   await withTimeout(bot.dig(block, true), timeoutMs, () => bot.stopDigging());
 
   // 掉落物落在方块原位，玩家必须走到附近才会自动拾取
   await sleep(250);
+  signal?.throwIfAborted();
   try {
     await withTimeout(
       bot.pathfinder.goto(
@@ -163,7 +169,7 @@ async function digBlock(bot, block, timeoutMs = 30000) {
 }
 
 /** 用容器（箱子）执行操作 */
-async function withContainer(bot, fn) {
+async function withContainer({bot,signal}, fn) {
   const names = ['chest', 'trapped_chest', 'barrel'];
   const ids = names.flatMap((n) => resolveBlockIds(bot, n));
   const positions = bot.findBlocks({ matching: ids, maxDistance: 32, count: 8 });
@@ -173,8 +179,10 @@ async function withContainer(bot, fn) {
   );
   const block = bot.blockAt(positions[0]);
   await moveNear(bot, block.position, 3);
+  signal?.throwIfAborted();
   const container = await bot.openContainer(block);
   try {
+    signal?.throwIfAborted();
     return await fn(container);
   } finally {
     try {
@@ -234,12 +242,14 @@ export const SKILLS = {
       const deadline = Date.now() + dur;
       let last = null;
       while (Date.now() < deadline) {
+        ctx.signal?.throwIfAborted();
         const t = findEntity(bot, a.player);
         if (!t) return `跟丢了 ${a.player}`;
         last = t;
         bot.pathfinder.setGoal(new goals.GoalFollow(t, dist), true);
         await sleep(500);
       }
+      ctx.signal?.throwIfAborted();
       stopMovement(bot);
       return `已跟随 ${a.player} ${Math.round(dur / 1000)} 秒，当前距离 ${r1(
         bot.entity.position.distanceTo(last.position)
@@ -259,12 +269,13 @@ export const SKILLS = {
       const ids = resolveBlockIds(bot, target);
       if (!ids.length) throw new Error(`不认识方块 "${target}"`);
 
-      const before = totalItems(ctx);
+      const before = countDrops(bot,ids);
       let mined = 0;
       const deadline = Date.now() + 140000;
       let lastErr = '';
 
       while (mined < count && Date.now() < deadline) {
+        ctx.signal?.throwIfAborted();
         const positions = bot
           .findBlocks({ matching: ids, maxDistance: maxDist, count: 64 })
           .sort((p, q) => p.distanceTo(bot.entity.position) - q.distanceTo(bot.entity.position));
@@ -274,10 +285,11 @@ export const SKILLS = {
         }
         let progressed = false;
         for (const p of positions.slice(0, 10)) {
+          ctx.signal?.throwIfAborted();
           const b = bot.blockAt(p);
           if (!b || !ids.includes(b.type)) continue;
           try {
-            await digBlock(bot, b);
+            await digBlock(bot, b, ctx.signal);
             mined++;
             progressed = true;
             break;
@@ -288,10 +300,10 @@ export const SKILLS = {
         if (!progressed) break;
       }
 
-      const gained = totalItems(ctx) - before;
+      const gained = countDrops(bot,ids) - before;
       if (mined === 0) throw new Error(`没能挖到 ${target}：${lastErr || '未知原因'}`);
       if (gained <= 0) {
-        return `挖了 ${mined} 个 ${target} 方块，但背包没有增加任何物品。可能是掉落物没捡到（试试 pick_up_items），或这个方块本身不掉落东西。`;
+        return `挖了 ${mined} 个 ${target} 方块，但背包没有增加目标掉落物。可能是掉落物没捡到（试试 pick_up_items），或这个方块本身不掉落东西。`;
       }
       return `成功获得 ${gained} 个物品（挖掉 ${mined} 个 ${target} 方块，目标 ${count} 个）。当前背包: ${inventoryBrief(ctx)}`;
     }
@@ -306,10 +318,11 @@ export const SKILLS = {
       const ids = resolveBlockIds(bot, a.block);
       if (!ids.length) throw new Error(`不认识方块 "${a.block}"`);
       const count = clamp(Number(a.count) || 1, 1, 64);
-      const before = countOf(ctx, a.block);
+      const before = countDrops(bot,ids);
       let collected = 0;
       const deadline = Date.now() + 140000;
       while (collected < count && Date.now() < deadline) {
+        ctx.signal?.throwIfAborted();
         const positions = bot
           .findBlocks({ matching: ids, maxDistance: 48, count: 32 })
           .sort((p, q) => p.distanceTo(bot.entity.position) - q.distanceTo(bot.entity.position));
@@ -321,15 +334,16 @@ export const SKILLS = {
           collected++;
         } catch {
           try {
-            await digBlock(bot, b);
+            await digBlock(bot, b, ctx.signal);
             collected++;
           } catch {
             break;
           }
         }
       }
-      const gained = countOf(ctx, a.block) - before;
+      const gained = countDrops(bot,ids) - before;
       if (collected === 0) throw new Error(`没能采集到 ${a.block}`);
+      if (gained <= 0) return '未确认采集结果，目标掉落物没有增加';
       return `采集 ${collected} 个 ${a.block}，背包净增 ${gained}`;
     }
   },
@@ -362,34 +376,63 @@ export const SKILLS = {
     }
   },
 
+  plan_craft: {
+    desc: '根据背包和真实配方计算合成批次、缺料和工作台需求，只规划不消耗物品',
+    args: {item:'成品英文 ID',count:'成品数量，默认 1'},
+    async run({bot},a) {
+      const item = resolveItem(bot,a.item);
+      if (!item) throw Error('不认识要合成的物品');
+      const plan = planCraft(bot,item,clamp(Math.ceil(Number(a.count)||1),1,64));
+      if (!plan) return '没有找到合成配方，可能需要挖掘、熔炼或交易';
+      const steps = plan.steps.map(x=>x.name+' ×'+x.produced+'（'+x.batches+' 批）').join(' → ');
+      const missing = [...plan.missing].map(([name,n])=>name+' ×'+n).join('，');
+      return steps + (plan.table ? '，需要工作台' : '，背包可合成') + (missing ? '，还缺 '+missing : '，材料齐全');
+    }
+  },
+
   craft: {
-    desc: '合成物品（需要材料；若无工作台配方，会自动寻找附近工作台）',
+    desc: '按成品数量合成，材料够时自动制作所需木板和木棍，并核对背包净增',
     args: { item: '物品名，如 oak_planks / crafting_table / wooden_pickaxe', count: '可选，合成几个，默认1' },
     timeoutMs: 60000,
     async run(ctx, a) {
       const { bot } = ctx;
       const item = resolveItem(bot, a.item);
       if (!item) throw new Error(`不认识物品 "${a.item}"`);
-      const count = clamp(Number(a.count) || 1, 1, 64);
-
-      let recipes = bot.recipesFor(item.id, null, 1, null);
-      if (recipes.length) {
-        await bot.craft(recipes[0], count, null);
-        return `在工作栏合成 ${count} 个 ${item.name} 成功`;
+      const count = clamp(Math.ceil(Number(a.count) || 1),1,64);
+      let table = null;
+      let recipes = bot.recipesFor(item.id,null,count,null);
+      if (!recipes.length) {
+        const plan = planCraft(bot,item,count);
+        if (plan?.missing.size) {
+          throw Error('材料不足，缺少 ' + [...plan.missing].map(([k,n])=>k+' ×'+n).join('，'));
+        }
+        if (!plan || plan.table) {
+          const tableId = bot.registry.blocksByName['crafting_table']?.id;
+          const tables = tableId === undefined ? [] : bot.findBlocks({matching:tableId,maxDistance:32,count:4});
+          if (!tables.length) throw Error('缺少工作台或材料，无法制作 ' + item.name + ' ×' + count);
+          table = bot.blockAt(tables[0]);
+          await moveNear(bot,table.position,3);
+          ctx.signal?.throwIfAborted();
+        }
+        for (const step of plan?.steps.slice(0,-1) || []) {
+          ctx.signal?.throwIfAborted();
+          const start = countItem(bot,step.id);
+          await bot.craft(step.recipe,step.batches,null);
+          ctx.signal?.throwIfAborted();
+          if (countItem(bot,step.id) - start < step.produced) throw Error('未确认中间材料 ' + step.name + ' 已入包');
+        }
+        recipes = bot.recipesFor(item.id,null,count,table);
       }
-
-      const tableId = bot.registry.blocksByName['crafting_table']?.id;
-      if (tableId === undefined) throw new Error('无法识别工作台');
-      const positions = bot.findBlocks({ matching: tableId, maxDistance: 32, count: 4 });
-      if (!positions.length) {
-        throw new Error(`合成 ${item.name} 需要工作台，但附近没有。请先合成/放置 crafting_table`);
-      }
-      const table = bot.blockAt(positions[0]);
-      await moveNear(bot, table.position, 3);
-      recipes = bot.recipesFor(item.id, null, 1, table);
-      if (!recipes.length) throw new Error(`材料不足或没有 ${item.name} 的配方`);
-      await bot.craft(recipes[0], count, table);
-      return `在工作台合成 ${count} 个 ${item.name} 成功`;
+      if (!recipes.length) throw Error('缺少材料或配方，无法制作 ' + item.name + ' ×' + count);
+      const recipe = recipes[0];
+      const batches = Math.ceil(count / Math.max(1,Number(recipe.result?.count) || 1));
+      const before = countItem(bot,item.id);
+      ctx.signal?.throwIfAborted();
+      await bot.craft(recipe,batches,table);
+      ctx.signal?.throwIfAborted();
+      const gained = countItem(bot,item.id) - before;
+      if (gained < count) return '未确认合成完成，' + item.name + ' 实际净增 ' + gained + '，目标 ' + count;
+      return '已合成 ' + item.name + ' ×' + gained + '，共 ' + batches + ' 批';
     }
   },
 
@@ -418,11 +461,13 @@ export const SKILLS = {
       let lastErr = '';
 
       while (killed < want && Date.now() < deadline) {
+        ctx.signal?.throwIfAborted();
         const target = findEntity(bot, a.target);
         if (!target) break;
         const t0 = Date.now();
         let entityGone = false;
         while (Date.now() - t0 < 25000) {
+          ctx.signal?.throwIfAborted();
           const t = findEntity(bot, a.target);
           if (!t || !t.isValid) {
             entityGone = true;
@@ -441,7 +486,9 @@ export const SKILLS = {
           stopMovement(bot);
           try {
             await bot.lookAt(t.position.offset(0, (t.height || 1.6) * 0.85, 0), true);
+            ctx.signal?.throwIfAborted();
             await equipWeapon(bot);
+            ctx.signal?.throwIfAborted();
             bot.attack(t);
           } catch (e) {
             lastErr = e.message;
@@ -490,12 +537,13 @@ export const SKILLS = {
       const { bot } = ctx;
       const foods = bot.inventory
         .items()
-        .filter((i) => isFood(bot, i))
+        .filter((i) => isFood(bot, i) && !['pufferfish','poisonous_potato','spider_eye','rotten_flesh','suspicious_stew','chorus_fruit'].includes(i.name))
         .sort((a, b) => foodPoints(bot, b) - foodPoints(bot, a));
       if (!foods.length) throw new Error('背包里没有食物');
       const food = foods[0];
       await bot.equip(food, 'hand');
       if ((bot.food ?? 20) >= 20) return `饥饿值是满的（20/20），暂时不用吃`;
+      ctx.signal?.throwIfAborted();
       await bot.consume();
       return `吃了 ${food.name}，饥饿值 ${Math.round(bot.food)}/20`;
     }
@@ -508,25 +556,32 @@ export const SKILLS = {
     async run(ctx, a) {
       const { bot } = ctx;
       const radius = clamp(Number(a.radius) || 16, 2, 32);
-      let picked = 0;
-      const deadline = Date.now() + 35000;
-      while (Date.now() < deadline) {
-        const drops = Object.values(bot.entities)
-          .filter(
-            (e) =>
-              (e.name === 'item' || e.type === 'orb') &&
-              e.position.distanceTo(bot.entity.position) <= radius
-          )
-          .sort((p, q) => p.position.distanceTo(bot.entity.position) - q.position.distanceTo(bot.entity.position));
-        if (!drops.length) break;
+      const seen = new Set();
+      const before = inventoryCounts(bot);
+      const deadline = Date.now() + 33000;
+      let blocked = 0;
+      while (Date.now() < deadline && seen.size < 20) {
+        ctx.signal?.throwIfAborted();
+        const drop = Object.values(bot.entities)
+          .filter(e => e.name === 'item' && e.isValid !== false && e.position &&
+            !seen.has(e.id ?? e) && e.position.distanceTo(bot.entity.position) <= radius)
+          .sort((p,q) => p.position.distanceTo(bot.entity.position) - q.position.distanceTo(bot.entity.position))[0];
+        if (!drop) break;
+        seen.add(drop.id ?? drop);
         try {
-          await moveNear(bot, drops[0].position, 1, 8000);
-          picked++;
+          await moveNear(bot,drop.position,1,Math.min(6000,deadline-Date.now()));
+          ctx.signal?.throwIfAborted();
+          await sleep(350); // 等背包同步，不能用抵达次数计数
         } catch {
-          break;
+          ctx.signal?.throwIfAborted();
+          blocked++;
         }
       }
-      return picked ? `捡起了 ${picked} 处掉落物` : '附近没有掉落物';
+      const gained = [...inventoryCounts(bot)].map(([item,n])=>[item,n-(before.get(item)||0)]).filter(([,n])=>n>0);
+      if (gained.length) return '背包新增 ' + gained.map(([item,n])=>item+' ×'+n).join(', ');
+      if (!seen.size) return '附近没有掉落物';
+      if (blocked === seen.size) return '无法到达附近的掉落物';
+      return bot.inventory.emptySlotCount?.() === 0 ? '未捡到物品，背包已满' : '未捡到物品，背包没有增加';
     }
   },
 
@@ -557,8 +612,11 @@ export const SKILLS = {
       if (bot.entity.position.distanceTo(target.position) > 4) {
         await moveNear(bot, target.position, 2, 20000);
       }
+      ctx.signal?.throwIfAborted();
       await bot.lookAt(target.position.offset(0, 1.4, 0), true);
+      ctx.signal?.throwIfAborted();
       await bot.equip(it, 'hand');
+      ctx.signal?.throwIfAborted();
       await bot.toss(it.type, null, n);
       return `已朝 ${a.player} 扔出 ${it.name} x${n}`;
     }
@@ -574,7 +632,9 @@ export const SKILLS = {
       if (!it) throw new Error(`背包里没有 "${a.block}"`);
       const pos = vec(bot, Number(a.x), Number(a.y), Number(a.z));
       if (bot.entity.position.distanceTo(pos) > 4) await moveNear(bot, pos, 3, 15000);
+      ctx.signal?.throwIfAborted();
       await bot.equip(it, 'hand');
+      ctx.signal?.throwIfAborted();
       const offsets = [
         [0, -1, 0],
         [0, 0, -1],
@@ -587,6 +647,7 @@ export const SKILLS = {
         const ref = bot.blockAt(pos.offset(dx, dy, dz));
         if (!ref || ref.name === 'air' || ref.boundingBox === 'empty') continue;
         await bot.lookAt(pos.offset(0.5, 0.5, 0.5), true);
+        ctx.signal?.throwIfAborted();
         await bot.placeBlock(ref, vec(bot, -dx, -dy, -dz));
         return `已在 (${a.x},${a.y},${a.z}) 放置 ${it.name}`;
       }
@@ -603,7 +664,7 @@ export const SKILLS = {
       const it = findInvItem(bot, a.item);
       if (!it) throw new Error(`背包里没有 "${a.item}"`);
       const n = a.count ? clamp(Number(a.count), 1, it.count) : it.count;
-      return withContainer(bot, async (c) => {
+      return withContainer(ctx, async (c) => {
         await c.deposit(it.type, null, n);
         return `存入 ${it.name} x${n}`;
       });
@@ -619,7 +680,7 @@ export const SKILLS = {
       const item = resolveItem(bot, a.item);
       if (!item) throw new Error(`不认识物品 "${a.item}"`);
       const n = clamp(Number(a.count) || 1, 1, 64);
-      return withContainer(bot, async (c) => {
+      return withContainer(ctx, async (c) => {
         const inChest = c.containerItems().filter((i) => i.type === item.id);
         const total = inChest.reduce((s, i) => s + i.count, 0);
         if (!total) throw new Error(`箱子里没有 ${item.name}`);
@@ -641,6 +702,7 @@ export const SKILLS = {
       if (!positions.length) throw new Error('附近 48 格内没有床');
       const bed = bot.blockAt(positions[0]);
       await moveNear(bot, bed.position, 2, 25000);
+      ctx.signal?.throwIfAborted();
       await bot.sleep(bed);
       return '开始睡觉了';
     }
@@ -673,7 +735,7 @@ export const SKILLS = {
       const { bot, cfg } = ctx;
       let msg = String(a.message ?? '').slice(0, 200);
       if (!msg) throw new Error('消息为空');
-      if (msg.startsWith('/') && !cfg.bot.allowServerCommands) {
+      if (/(^|[\r\n])\s*\//.test(msg) && !cfg.bot.allowServerCommands) {
         throw new Error('不允许执行服务器指令（如需开启，请在 config.json 设置 bot.allowServerCommands=true）');
       }
       bot.chat(msg);
@@ -726,23 +788,67 @@ export const SKILLS = {
   }
 };
 
-/** 统计背包里某类物品总数（模糊匹配） */
-function countOf(ctx, name) {
-  const clean = String(name).toLowerCase().replace(/^minecraft:/, '').trim();
-  return ctx.bot.inventory
-    .items()
-    .filter((i) => i.name === clean || i.name.includes(clean))
-    .reduce((s, i) => s + i.count, 0);
+// 只在配方明确的基础材料上展开。每条候选路径独立模拟库存，避免重复使用同一份材料。
+export function planCraft(bot,item,count) {
+  if (!bot.recipesAll || !item) return null;
+  const initial = new Map();
+  for (const i of bot.inventory.items()) initial.set(i.type,(initial.get(i.type)||0)+i.count);
+  let budget = 320;
+  const score = p => [...p.missing.values()].reduce((a,b)=>a+b,0)*1000 + p.steps.length*2 + Number(p.table);
+  function expand(id, qty, state, depth) {
+    const name = bot.registry.items[id]?.name;
+    if (!name || depth > 2 || (depth && name !== 'stick' && !name.endsWith('_planks'))) return null;
+    if (--budget < 0) return null;
+    let best;
+    for (const recipe of (bot.recipesAll(id,null,true) || []).slice(0,24)) {
+      if (depth && recipe.requiresTable) continue;
+      const output = Number(recipe.result?.count);
+      const inputs = recipe.delta?.filter(d=>d.count<0);
+      if (!(output > 0) || !inputs?.length || inputs.some(d=>!bot.registry.items[d.id])) continue;
+      const batches = Math.ceil(qty/output);
+      const p = {stock:new Map(state.stock),missing:new Map(state.missing),steps:state.steps.slice(),table:state.table || !!recipe.requiresTable};
+      const inputList = inputs.slice().sort((a,b)=>Number(bot.registry.items[a.id].name==='stick')-Number(bot.registry.items[b.id].name==='stick'));
+      for (const d of inputList) {
+        const need = -d.count*batches, have = p.stock.get(d.id)||0;
+        if (have < need) {
+          const sub = expand(d.id,need-have,p,depth+1);
+          if (sub && [...sub.missing].every(([k,v])=>p.missing.get(k)===v)) Object.assign(p,sub);
+          else {
+            const label = bot.registry.items[d.id].name;
+            p.missing.set(label,(p.missing.get(label)||0)+need-have);
+          }
+        }
+        p.stock.set(d.id,Math.max(0,(p.stock.get(d.id)||0)-need));
+      }
+      const produced = batches*output;
+      p.stock.set(id,(p.stock.get(id)||0)+produced);
+      p.steps.push({recipe,id,name,batches,produced});
+      if (!best || score(p)<score(best)) best=p;
+    }
+    return best;
+  }
+  return expand(item.id,count,{stock:initial,steps:[],missing:new Map(),table:false},0);
 }
 
-/**
- * 背包物品总格数量。
- * 注意：mineflayer 的 dig() 只是乐观地把本地方块改成空气就返回成功，
- * 并不代表服务器真的破坏了方块（例如受出生点保护时会静默失败），
- * 所以用"背包是否真的变多"来判断挖掘是否真的成功。
- */
-function totalItems(ctx) {
-  return ctx.bot.inventory.items().reduce((s, i) => s + i.count, 0);
+function countItem(bot,id) {
+  return bot.inventory.items().reduce((n,i) => n + (i.type === id ? i.count : 0),0);
+}
+
+function inventoryCounts(bot) {
+  const counts = new Map();
+  for (const i of bot.inventory.items()) counts.set(i.name,(counts.get(i.name) || 0)+i.count);
+  return counts;
+}
+
+function countDrops(bot,ids) {
+  const drops = new Set();
+  for (const id of ids) {
+    const block = bot.registry.blocks?.[id];
+    for (const d of block?.drops || []) drops.add(typeof d === 'number' ? d : d.drop ?? d.id);
+    const item = bot.registry.itemsByName?.[block?.name];
+    if (item) drops.add(item.id);
+  }
+  return bot.inventory.items().reduce((n,i) => n + (drops.has(i.type) ? i.count : 0),0);
 }
 
 /** 背包简要描述 */

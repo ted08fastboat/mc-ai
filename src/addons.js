@@ -21,6 +21,7 @@ import { fileURLToPath } from 'node:url';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 
+import { buildRunArgs, verifyRebuild } from './container.js';
 import { run } from './sysctl.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -412,37 +413,6 @@ export function createAddons({ container, log = () => {} }) {
 
   /* ------------------------------ 切换服务端类型 ------------------------------ */
 
-  /** 按原容器配置拼一条 docker run，只把 TYPE 换掉 */
-  function buildRunArgs(j, type) {
-    // 这些是镜像自带的环境变量，重建时不要重复传，交给镜像自己设
-    const skip = /^(PATH|JAVA_HOME|JAVA_VERSION|LANG|LANGUAGE|LC_ALL|HOME|HOSTNAME|TERM)=/;
-    const envMap = new Map();
-    for (const e of j.Config?.Env || []) {
-      if (skip.test(e)) continue;
-      const idx = e.indexOf('=');
-      if (idx <= 0) continue;
-      envMap.set(e.slice(0, idx), e);
-    }
-    envMap.set('TYPE', `TYPE=${type}`);
-
-    const args = [
-      'run', '-d',
-      '--name', container,
-      '--restart', j.HostConfig?.RestartPolicy?.Name || 'unless-stopped'
-    ];
-    for (const b of j.HostConfig?.Binds || []) args.push('-v', b);
-    for (const [cport, binds] of Object.entries(j.HostConfig?.PortBindings || {})) {
-      for (const b of binds || []) {
-        args.push('-p', `${b.HostIp ? `${b.HostIp}:` : ''}${b.HostPort}:${cport}`);
-      }
-    }
-    const net = j.HostConfig?.NetworkMode;
-    if (net && net !== 'bridge' && net !== 'default') args.push('--network', net);
-    for (const e of envMap.values()) args.push('-e', e);
-    args.push(j.Config.Image);
-    return args;
-  }
-
   async function rollback(bak, why) {
     log(`♻️  回滚：${why}`);
     await run('docker', ['rm', '-f', container]);
@@ -472,6 +442,7 @@ export function createAddons({ container, log = () => {} }) {
 
     log(`🧩 正在把服务端从 ${cur} 切换到 ${type}…`);
 
+    const args = buildRunArgs(j, {name:container, env:{TYPE:type}, createOnly:true});
     // 1) 先优雅停机，避免存档写一半
     if (j.State?.Running) {
       await run('docker', ['exec', container, 'rcon-cli', 'save-all'], { timeout: 30000 });
@@ -488,13 +459,20 @@ export function createAddons({ container, log = () => {} }) {
     if (!ren.ok) throw new Error(`重命名旧容器失败: ${ren.stderr.trim().slice(0, 200)}`);
 
     // 3) 建新容器
-    const args = buildRunArgs(j, type);
     const created = await run('docker', args, { timeout: 180000 });
     if (!created.ok) {
       await rollback(bak, '创建新容器失败');
       throw new Error(`创建新容器失败: ${created.stderr.trim().slice(0, 300)}`);
     }
 
+    try {
+      verifyRebuild(j, await inspectRaw());
+      const started = await run('docker', ['start', container]);
+      if (!started.ok) throw Error('启动新容器失败');
+    } catch (e) {
+      await rollback(bak, e.message);
+      throw e;
+    }
     // 4) 看它有没有立刻挂掉（jar 下载失败会马上退出）
     await new Promise((r) => setTimeout(r, 6000));
     const check = await inspectRaw();

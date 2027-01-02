@@ -19,25 +19,18 @@ fi
 echo "==> 生成图标"
 node ../tools/make-icons.mjs
 
-# 控制台如果配置了 web.token 访问口令，把口令拼进桌面入口的 URL，
-# 这样从飞牛桌面点图标打开 iframe 时不会因为缺 token 显示 401。
+# 身份验证由控制台完成，桌面链接只指向入口页。
 echo "==> 写入桌面入口 URL"
 python3 - <<'PY'
 import json, re, pathlib
 root = pathlib.Path.cwd()
-cfg_path = root.parent / 'config.json'
-token = ''
-try:
-    token = str(json.loads(cfg_path.read_text()).get('web', {}).get('token') or '')
-except Exception:
-    pass
-url = '/?token=' + token if token else '/'
+url = '/'
 cfg_ui = root / 'app' / 'ui' / 'config'
 src = cfg_ui.read_text()
 src2 = re.sub(r'"url"\s*:\s*"[^"]*"', '"url": ' + json.dumps(url), src, count=1)
 if src2 != src:
     cfg_ui.write_text(src2)
-print('桌面入口 URL:', url if not token else '/?token=***')
+print('桌面入口', url)
 PY
 
 echo "==> 打包"

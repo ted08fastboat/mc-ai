@@ -55,15 +55,16 @@
   },
   "web": {
     "host": "0.0.0.0",
-    "port": 3082,
-    "token": ""
+    "port": 3082
   },
   "panel": {
     "autoStartBot": true,
     "autoUpdate": {
       "enabled": true,
       "intervalHours": 24,
-      "allowIncompatible": false
+      "install": false,
+      "startHour": 3,
+      "endHour": 5
     },
     "worldBots": {},
     "worldResourcePacks": {}

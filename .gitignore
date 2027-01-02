@@ -21,3 +21,6 @@ public/*.zip
 .DS_Store
 .vscode/
 .idea/
+
+# 本机面板登录信息
+.mcai-private/

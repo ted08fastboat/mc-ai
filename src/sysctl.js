@@ -83,7 +83,7 @@ export function createSysctl({ container, mcPort, host = '127.0.0.1', log }) {
   }
 
   async function players() {
-    const r = await run('docker', ['exec', container, 'rcon-cli', 'list']);
+    const r = await run('docker', ['exec', container, 'rcon-cli', 'list'], {timeout:10000});
     if (!r.ok) return null;
     const m = r.stdout.match(/There are (\d+) of a max of (\d+) players online:\s*(.*)/);
     if (!m) return null;
@@ -119,6 +119,7 @@ export function createSysctl({ container, mcPort, host = '127.0.0.1', log }) {
   async function stopServer({ timeoutMs = 150000 } = {}) {
     const st = await status();
     if (!st.exists) throw new Error(`找不到容器 ${container}`);
+    if (st.status === 'unknown') throw Error('无法确认容器状态');
     if (!st.running) return '服务器本来就没在运行';
 
     log(`🐳 正在优雅关闭服务器 ${container}（先存盘，再 SIGTERM）…`);
@@ -135,6 +136,7 @@ export function createSysctl({ container, mcPort, host = '127.0.0.1', log }) {
     if (!r.ok) throw new Error(`docker stop 失败: ${r.stderr.trim() || r.error}`);
 
     const after = await status();
+    if (!after.exists || after.status === 'unknown') throw Error('无法确认停服结果');
     if (after.running) throw new Error('docker stop 已返回，但容器仍在运行');
 
     log('🐳 服务器已关闭');

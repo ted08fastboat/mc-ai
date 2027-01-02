@@ -5,579 +5,681 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MC-AI 控制台</title>
 <style>
-  :root{
-    --bg:#0f1216; --bg2:#161b22; --bg3:#1c232c; --line:#262e38;
-    --fg:#e6edf3; --fg2:#9aa7b4; --fg3:#6b7885;
-    --acc:#4ea1ff; --ok:#3fb950; --warn:#d29922; --err:#f85149; --purple:#a371f7;
-    --radius:10px;
+  :root {
+    --ink:#202d29; --muted:#51635d; --dim:#687973; --line:#e1e7e3; --rail:#f6f8f6;
+    --nav:#192724; --acc:#16694f; --ok:#187453; --warn:#935712; --err:#b33a38;
+    --mono:ui-monospace,"SFMono-Regular",Menlo,Consolas,monospace;
+    --gutter:clamp(22px,2.6vw,48px); --sidebar:clamp(184px,15vw,232px);
+    --inspect:clamp(292px,23vw,352px); --bar:68px;
+    color-scheme:light;
   }
   *{box-sizing:border-box}
-  html{height:100%}
-  body{min-height:100%}
-  body{
-    margin:0;background:var(--bg);color:var(--fg);
-    font:13px/1.55 ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,"Liberation Mono",monospace;
-    overflow-x:hidden;overflow-y:auto;-webkit-overflow-scrolling:touch;
-  }
-  button,input,select,textarea{font:inherit;color:inherit}
-  ::-webkit-scrollbar{width:9px;height:9px}
-  ::-webkit-scrollbar-thumb{background:#30363d;border-radius:5px}
-  ::-webkit-scrollbar-thumb:hover{background:#3d444d}
-  ::-webkit-scrollbar-track{background:transparent}
+  html,body{margin:0;height:100%;overflow:hidden}
+  body{background:white;color:var(--ink);font:14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;-webkit-font-smoothing:antialiased}
+  [hidden],.panel:not(.active),#wd-busy:empty,#up-last:empty,#ad-results:empty,#ad-switch:empty{display:none!important}
+  button,input,select{font:inherit;color:inherit;min-width:0}
+  button,a{cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+  button{border:0;background:none;padding:0}
+  button:disabled{cursor:default;opacity:.43}
+  a{text-decoration:none;color:var(--acc)}
+  button:focus-visible,a:focus-visible,summary:focus-visible,[tabindex]:focus-visible{outline:2px solid #6aad98;outline-offset:2px}
+  h1,h2,h3,p{margin:0}
+  h1{font-size:20px;line-height:1.25;font-weight:650}
+  h2,h3{display:flex;align-items:center;gap:10px;font-weight:600}
+  h2{font-size:16px}h3{font-size:14px;gap:7px}
+  code{font:12px var(--mono);overflow-wrap:anywhere}
+  .ico{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linejoin:round;stroke-linecap:round;flex:none}
+  .muted{color:var(--muted)}.dim,small{font-size:13px;font-weight:400;color:var(--dim);overflow-wrap:anywhere}
+  .push{margin-left:auto}
+  .row,.hintbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+  .row>input,.row>select{flex:1 1 140px}
+  .btn,.quiet,.icon-btn,.quick button{display:inline-flex;align-items:center;justify-content:center;gap:6px;font-weight:500;white-space:nowrap;border-radius:6px}
+  .btn{background:#fff;border:1px solid #ced8d2;min-height:37px;padding:7px 14px;font-size:13px}
+  .btn.sm{min-height:31px;padding:4px 10px;font-size:12.5px}
+  .btn .ico,.quiet .ico,.quick .ico{width:15px;height:15px}
+  .quiet,.icon-btn{color:var(--muted);font-size:13px;min-height:32px;padding:5px}
+  .icon-btn{width:32px;flex:none}
+  .btn:hover:enabled,a.btn:hover,.quiet:enabled:hover,.icon-btn:enabled:hover,.quick button:hover{background:#eef3ef;color:var(--ink)}
+  .btn.primary{background:var(--acc);border-color:var(--acc);color:white}
+  .btn.primary:hover:enabled,a.btn.primary:hover{background:#11533f;color:white}
+  .btn.danger{color:var(--err);border-color:#e9ceca}
+  .btn.danger:enabled:hover{color:#a3312b;background:#fff0ee}
+  .btn:disabled{color:#5e6c65;border-color:#dfe5df;background:var(--rail);opacity:.63}
+  input:not([type=checkbox]),select{padding:8px 11px;border-radius:6px;border:1px solid #cfd9d3;background:white;width:100%;height:39px}
+  input::placeholder{color:#809088}
+  input:focus,select:focus{outline:2px solid #cde6d9;border-color:#498a72}
+  .filter{display:flex;align-items:center;position:relative;min-width:0}
+  .filter .ico{position:absolute;left:10px;width:16px;color:var(--dim);pointer-events:none}
+  .filter input[type=search]{padding-left:33px;font-size:13px;height:35px}
+  .chk{cursor:pointer;display:inline-flex;gap:7px;align-items:center;white-space:nowrap}
+  input[type=checkbox]{width:16px;height:16px;margin:0;accent-color:var(--acc)}
 
-  /* ---------- 布局 ---------- */
-  #app{display:flex;flex-direction:column;min-height:100vh;min-height:100dvh}
-  header{
-    display:flex;align-items:center;gap:14px;flex-wrap:wrap;
-    padding:10px 16px;background:var(--bg2);border-bottom:1px solid var(--line);
-  }
-  .brand{font-weight:700;font-size:14px;letter-spacing:.5px}
-  .brand span{color:var(--acc)}
-  main{flex:1;display:grid;grid-template-columns:minmax(250px,300px) minmax(0,1fr);gap:12px;padding:12px;overflow:visible;align-items:start}
-  .col{display:flex;flex-direction:column;gap:12px;overflow:visible;min-width:0;min-height:0}
-  .col.left{overflow:visible}
+  /* Navigation and service indicators */
+  #app{height:100%;height:100dvh;display:grid;grid-template-columns:var(--sidebar) minmax(0,1fr) auto;grid-template-rows:var(--bar) minmax(0,1fr)}
+  #sidebar{grid-area:1/1/3/2;display:flex;flex-direction:column;background:var(--nav);color:#c5d2cc;overflow:auto;padding:0 14px}
+  .brand{display:flex;gap:10px;align-items:center;min-height:var(--bar);font:bold 20px/1.2 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:white;letter-spacing:.1px;padding:0 10px}
+  .mark{width:30px;height:30px}
+  .group{font-size:12px;color:#94a8a0;letter-spacing:.05em;margin:29px 12px 9px}
+  .group:first-child{margin-top:22px}
+  .tabs button,.account a,.account button{display:flex;align-items:center;width:100%;gap:12px;color:inherit;text-align:left;border-radius:6px;min-height:42px;padding:10px 12px;margin-bottom:3px;font-size:14px}
+  .tabs button:hover,.account a:hover,.account button:hover{background:#273a34;color:white}
+  .tabs button.active{background:#324b42;color:#f2fff7;font-weight:550}
+  .tabs button.active .ico{color:#9be3b5}
+  .tabs{padding-bottom:40px}
+  .account{margin-top:auto;border-top:1px solid #34423d;padding:12px 0 18px;color:#c0d0c8}
+  .account :is(a,button){font-size:13px;min-height:37px}
+  .account .ico{width:16px}
+  header{grid-area:1/2/2/4;border-bottom:1px solid var(--line);display:flex;align-items:center;padding-inline:var(--gutter);gap:16px;background:#fff;min-width:0}
+  #overview,#people,.signal,.pill{display:inline-flex;align-items:center;white-space:nowrap;gap:7px;font-size:13px;font-weight:400;color:var(--muted);font-variant-numeric:tabular-nums}
+  #overview{margin-left:auto;gap:20px}
+  #people .ico{width:16px}
+  #conn{border-left:1px solid var(--line);padding-left:20px}
+  .signal:before,.pill:before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:#97a49f;flex:none}
+  .ok:before{background:#269567}.warn:before{background:#d29132}.err:before{background:#cf5350}
+  .pill{font-size:12px;vertical-align:middle;letter-spacing:0}
+  .pill.acc:before{background:var(--acc)}.pill.ok,.pill.acc{color:var(--ok)}.pill.warn,.signal.warn{color:var(--warn)}.pill.err,.signal.err{color:var(--err)}
+  #menu,#status-toggle,.dismiss,#scrim{display:none}
+  main{grid-area:2/2/3/3;display:flex;flex-direction:column;min-height:0;min-width:0}
+  .panel{min-height:0;min-width:0;flex:1;overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable}
+  #app:not([data-tab=console],[data-tab=skills]) :is(#inspector,#status-toggle,#taskbar){display:none}
+  #taskbar{display:flex;gap:10px;align-items:center;margin:0 var(--gutter);padding:17px 0;border-bottom:1px solid var(--line);font-size:13px}
+  #taskbar>.ico{color:var(--dim);width:17px}
+  #taskbar .muted{white-space:nowrap}
+  #p-task{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:500}
+  #p-task.busy{color:var(--ok)}
+  #btn-stop{margin-left:auto;flex:none}
 
-  /* ---------- 卡片 ---------- */
-  .card{background:var(--bg2);border:1px solid var(--line);border-radius:var(--radius);overflow:hidden}
-  .card>h3{
-    margin:0;padding:9px 12px;font-size:12px;font-weight:600;letter-spacing:.6px;
-    color:var(--fg2);text-transform:uppercase;background:var(--bg3);border-bottom:1px solid var(--line);
-    display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;
-  }
-  .card .body{padding:11px 12px}
-  .card .body.tight{padding:8px}
+  /* Conversation */
+  #tab-console,#tab-log{display:flex;flex-direction:column;overflow:hidden;scrollbar-gutter:auto}
+  .chat-head{margin:0 var(--gutter);padding:20px 0 6px;display:flex;align-items:center;justify-content:space-between}
+  #transcript{flex:1;display:grid;position:relative;min-height:0}
+  #chatlog{position:absolute;inset:0;overflow:auto;overscroll-behavior:contain;padding:0 var(--gutter);overflow-wrap:anywhere}
+  #empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;pointer-events:none;color:var(--dim);font-size:13px;gap:4px;flex-direction:column}
+  #empty strong{font-size:15px;font-weight:550;color:var(--muted);margin-top:15px}
+  .scene{width:238px;max-width:68%;max-height:50%;display:block}
+  .msg{display:grid;grid-template-columns:34px 1fr;column-gap:12px;padding:13px 0}
+  .msg .initial{display:grid;place-items:center;height:34px;background:#eef1f6;color:#43587e;border-radius:7px;font-weight:650;grid-row:1/3}
+  .msg.bot .initial{background:#dcefe2;color:var(--acc)}
+  .msg.mine .initial{background:#f5ecdd;color:#805620}
+  .msg .who{font-size:13px;font-weight:600;color:var(--muted)}
+  .msg.bot .who{color:var(--acc)}
+  .msg time{font:11px var(--mono);color:var(--dim);padding-left:10px;font-weight:400}
+  .msg p{line-height:1.65;white-space:pre-wrap;padding-top:2px}
+  .composer{margin:0 var(--gutter);padding:16px 0 max(26px,env(safe-area-inset-bottom))}
+  .quick{display:flex;gap:5px 6px;flex-wrap:wrap;margin:0 0 12px}
+  .quick button{font-size:12.5px;font-weight:400;color:var(--muted);padding:6px 8px;gap:5px;background:var(--rail)}
+  .quick .ico{width:14px;height:14px}
+  .inputbar{padding:6px;display:flex;align-items:center;border:1px solid #bccbc3;border-radius:9px;gap:6px;background:white;box-shadow:0 2px 4px #21342b08}
+  .inputbar:focus-within{border-color:#52957b;box-shadow:0 0 0 2px #d5ede3}
+  #cmd{flex:1;min-width:0;border:0;outline:none;background:none;height:38px;font-size:15px;padding:5px 9px}
+  #btn-send{font-weight:550;min-height:38px;font-size:14px}
+  #btn-send .ico{stroke-width:2.1}
 
-  /* ---------- 通用 ---------- */
-  .dot{width:8px;height:8px;border-radius:50%;background:var(--fg3);flex:0 0 auto}
-  .dot.on{background:var(--ok);box-shadow:0 0 7px var(--ok)}
-  .dot.off{background:var(--err)}
-  .pill{
-    display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border-radius:20px;
-    background:var(--bg3);border:1px solid var(--line);font-size:11px;color:var(--fg2);white-space:nowrap
-  }
-  .pill.ok{color:var(--ok);border-color:#1f4d28}
-  .pill.warn{color:var(--warn);border-color:#4d3d1a}
-  .pill.err{color:var(--err);border-color:#5c2020}
-  .pill.acc{color:var(--acc);border-color:#1d3a5c}
-  .row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-  .row.between{justify-content:space-between}
-  .muted{color:var(--fg2)}
-  .dim{color:var(--fg3)}
-  .big{font-size:16px;font-weight:700}
-  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:7px 10px}
-  .kv{display:flex;justify-content:space-between;gap:8px;padding:2px 0}
-  .kv .k{color:var(--fg3)}
-  .kv .v{text-align:right;word-break:break-all}
+  /* Character and inventory */
+  #inspector{grid-area:2/3/3/4;width:var(--inspect);background:var(--rail);border-left:1px solid var(--line);overflow-y:auto;overscroll-behavior:contain;padding:24px 23px 0;font-size:13px;scrollbar-width:thin}
+  .actor{display:flex;align-items:center;gap:12px;margin-bottom:22px}
+  .actor>div{display:flex;flex-direction:column;gap:2px;min-width:0;overflow-wrap:anywhere}
+  .actor strong{font-size:16px;font-weight:600}
+  .actor .signal{font-size:12px}.actor .ok{color:var(--ok)}
+  .avatar{width:44px;height:44px;flex:none;border-radius:8px}
+  .vitals{margin-bottom:18px}
+  .vitals>div{display:grid;gap:10px;grid-template-columns:28px 1fr 64px;align-items:center;margin-top:10px;color:var(--muted)}
+  .vitals>div>span:last-child{font:12px var(--mono);text-align:right;white-space:nowrap;color:var(--ink)}
+  .bar{display:block;background:#e1e6e2;height:9px;position:relative;overflow:hidden;border-radius:2px}
+  .bar:after{content:"";position:absolute;inset:0;background:linear-gradient(to left,var(--rail) 2px,transparent 2px) 0 0/10% 100%}
+  .bar i{display:block;width:0;height:100%}
+  .hp i{background:#db6962}.food i{background:#d99c46}.air i{background:#6599b2}
+  .kv,.around>div{display:flex;gap:12px;justify-content:space-between;align-items:baseline;color:var(--muted);overflow-wrap:anywhere}
+  .kv>span:first-child{white-space:nowrap}
+  .kv>span:last-child{text-align:right;color:var(--ink);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+  #p-pos{font:12px var(--mono)}
+  .facts,.around{display:flex;flex-direction:column;gap:8px}
+  .inspect-group,.usage{border-top:1px solid #dce4de;margin-top:21px;padding-top:18px}
+  .inspect-group h3{margin-bottom:13px}
+  .inspect-group .ico{width:17px}
+  .inspect-group .dim{font-size:12px}
+  .chips{display:flex;gap:6px;align-items:baseline;flex-wrap:wrap;overflow-wrap:anywhere;color:var(--dim)}
+  .around>div{justify-content:space-between;gap:8px;white-space:nowrap}
+  .around .chips{min-width:0;justify-content:flex-end;white-space:normal}
+  .chip{border:1px solid #dce5df;border-radius:4px;font-size:12px;color:#45564f;background:#fff;overflow-wrap:anywhere;padding:2px 6px;display:inline-block;max-width:100%}
+  .chip b{font-size:11.5px;color:var(--dim);font-weight:500}
+  .hostile{color:var(--err)}.drop{color:var(--warn)}
+  .usage{padding-bottom:23px;font-size:12px}
+  .usage span:last-child{color:var(--muted)}
+  .kv:has(#srv-exit:empty){display:none}
 
-  /* ---------- 血条 ---------- */
-  .bar{height:7px;border-radius:4px;background:#0b0e12;overflow:hidden;border:1px solid var(--line);flex:1}
-  .bar>i{display:block;height:100%;transition:width .3s}
-  .bar.hp>i{background:linear-gradient(90deg,#f85149,#ff7b72)}
-  .bar.food>i{background:linear-gradient(90deg,#d29922,#e3b341)}
-  .bar.xp>i{background:linear-gradient(90deg,#3fb950,#56d364)}
+  /* Management sections */
+  .sheet{width:min(100%,1040px);margin:0 auto;padding:0 var(--gutter) 50px}
+  section{padding:28px 0;border-bottom:1px solid var(--line)}
+  section:last-child{border:0}
+  section p{margin-top:7px}
+  .body{display:flex;flex-direction:column;gap:16px;margin-top:19px;min-width:0}
+  .grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px 44px;font-size:13.5px;background:var(--rail);padding:12px 18px;border-radius:6px}
+  .grid2 .kv{padding:6px 0}
+  .grid2 .kv>span:last-child{font-weight:500}
+  #sections{display:flex;gap:26px;border-bottom:1px solid var(--line);overflow:auto;scrollbar-width:thin}
+  #sections button{color:var(--muted);font-weight:500;min-height:56px;border-bottom:2px solid transparent;flex:none}
+  #sections button[aria-current],#sections button:hover{color:var(--acc);border-color:var(--acc)}
+  .note,.hintbar{padding:11px 14px;font-size:13px;line-height:1.7;color:#825219;background:#fff7e7;border-radius:5px;overflow-wrap:anywhere}
+  .note.acc,.hintbar{background:#edf5ef;color:#305743}
+  .hintbar{justify-content:space-between;margin-top:16px}
+  .note.err{color:var(--err);background:#fff1ed}
+  .dropzone{border:1px dashed #a0b7ad;background:var(--rail);color:var(--muted);font-size:14px;padding:25px 14px;display:flex;align-items:center;justify-content:center;gap:8px;border-radius:6px;position:relative}
+  .dropzone:hover,.dropzone.over{background:#e4f2eb;border-color:var(--acc)}
+  .prog{display:none;height:4px;background:#daeae0;position:absolute;inset:auto 12px 5px}
+  .prog.on,.prog i{display:block}.prog i{background:var(--acc);height:100%}
+  .list{margin-top:16px;overflow-wrap:anywhere}
+  .moditem,.hit{display:flex;align-items:center;gap:8px;padding:14px 0;border-bottom:1px solid var(--line);flex-wrap:wrap}
+  .moditem:last-child,.hit:last-child{border:0}
+  .nm{flex:1 1 137px;overflow-wrap:anywhere;font-weight:500}
+  .nm .pill{margin-left:5px}
+  .meta{font-size:12px;color:var(--dim);margin-right:8px}
+  .hit img{width:36px;height:36px;border-radius:4px}
+  .hit{gap:13px}
+  .info{flex:1;min-width:0;overflow-wrap:anywhere}
+  .info .t{font-weight:600}.info .d{color:var(--muted);font-size:13px}
+  #pl-online button:hover{border-color:#60937e}
+  .field{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.28fr);gap:25px;align-items:center}
+  .lbl{font-weight:500;overflow-wrap:anywhere}
+  .lbl small{display:block;font-size:12.5px;line-height:1.5;margin-top:4px;max-width:42em}
+  .sgroup{border-bottom:1px solid var(--line)}
+  .sgroup summary{cursor:pointer;font-size:15px;font-weight:600;list-style:none;padding:21px 0;display:flex;align-items:center;justify-content:space-between;gap:10px}
+  .sgroup summary::-webkit-details-marker{display:none}
+  .sgroup summary:after{content:'';height:7px;width:7px;border-right:1.5px solid var(--muted);border-bottom:1.5px solid var(--muted);transform:rotate(45deg);margin-right:8px}
+  .sgroup[open] summary:after{transform:rotate(225deg)}
+  .sgroup summary:hover,.sgroup[open] summary{color:var(--acc)}
+  .inner,#sk-args{display:grid;gap:21px;grid-template-columns:minmax(0,1fr)}
+  .inner{padding:2px 0 26px}
+  .rec{font-weight:400;font-size:11px;color:var(--warn);margin-left:3px}
+  .savebar{padding:16px 0;position:sticky;bottom:0;background:white;border-top:1px solid var(--line);margin-top:-1px}
+  #tab-settings .sheet{padding-bottom:0}
+  #sk-all{margin-top:17px;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(210px,100%),1fr));gap:8px}
+  #sk-all button{text-align:left;display:flex;flex-direction:column;gap:4px;padding:11px 13px;border:1px solid var(--line);border-radius:6px;overflow-wrap:anywhere}
+  #sk-all button:hover{background:var(--rail)}#sk-all button[aria-pressed=true]{background:#eff7f2;border-color:#7cad96}
+  #sk-all b{font:600 13px/1.45 var(--mono);color:var(--acc)}
+  #sk-all small{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;font-size:12px}
+  #tab-skills .filter{margin-left:auto;flex:0 1 210px}
+  #tab-skills .field{grid-template-columns:minmax(0,1fr) minmax(0,2fr)}
+  #sk-desc{font-size:13px;overflow-wrap:anywhere}
+  #sk-args{gap:14px}
+  .logbar{padding:17px var(--gutter);font-size:13px}
+  .logbar .filter{flex:0 1 340px}
+  #log{font:13px/1.75 var(--mono);color:#cbd9d5;background:#14201e;flex:1;overflow:auto;overscroll-behavior:contain;padding:18px var(--gutter);white-space:pre-wrap;overflow-wrap:anywhere}
+  #log>div{padding:2px 0}
+  #log .l-time{color:#8ca69c}#log .l-err{color:#ff998b}#log .l-warn{color:#f3cb85}
+  #log .l-chat{color:#98c7f2}#log .l-task{color:#9fddad}#log .l-step{color:#bbaed8}
+  #toasts{position:fixed;left:50%;transform:translateX(-50%);top:max(3px,env(safe-area-inset-top));width:max-content;z-index:20;max-width:min(465px,92vw);pointer-events:none}
+  .toast{background:var(--nav);color:white;padding:10px 15px;max-height:25vh;overflow:auto;font-size:13px;border-radius:6px;margin-top:9px;box-shadow:0 3px 18px #24302521;overflow-wrap:anywhere}
+  .toast.err{background:#903732}.toast.warn{background:#81521f}
 
-  /* ---------- 标签页 ---------- */
-  .tabs{display:flex;gap:3px;padding:4px;background:var(--bg3);border-radius:9px;border:1px solid var(--line);overflow-x:auto;flex-wrap:nowrap;scrollbar-width:thin;-webkit-overflow-scrolling:touch}
-  .tabs button{
-    flex:1 1 auto;min-width:max-content;padding:6px 10px;background:transparent;border:0;border-radius:6px;
-    color:var(--fg2);cursor:pointer;transition:.15s;font-size:12px;white-space:nowrap
+  /* Drawers use the same controls as the desktop sidebars. */
+  @media(max-width:1110px){
+    :root{--gutter:22px;--sidebar:170px;--inspect:278px;--bar:60px}
+    #sidebar{padding-inline:10px}#inspector{padding-inline:17px}
+    .grid2{column-gap:20px}.quick button{font-size:12px;padding-inline:6px}
   }
-  .tabs button:hover{background:#232b35;color:var(--fg)}
-  .tabs button.active{background:var(--acc);color:#06121f;font-weight:700}
-  .panel{display:none;flex:none;overflow:visible;min-height:0}
-  .panel.active{display:flex;flex-direction:column;gap:12px}
-
-  /* ---------- 输入 ---------- */
-  input[type=text],input[type=number],input[type=password],select,textarea{
-    width:100%;min-width:0;padding:7px 9px;background:#0b0e12;border:1px solid var(--line);
-    border-radius:7px;outline:none;transition:.15s
+  @media(max-width:960px){
+    #status-toggle,#inspector .dismiss{display:inline-flex}
+    #inspector{display:none;position:fixed;inset:0 0 0 auto;width:min(340px,92vw);z-index:6;padding:17px 21px}
+    #app[data-drawer=inspector] #inspector{display:block}
+    #scrim:not([hidden]){display:block;position:fixed;inset:0;z-index:5;background:#0a191751}
+    #overview{gap:14px}#conn{padding-left:14px}
   }
-  input:focus,select:focus,textarea:focus{border-color:var(--acc);box-shadow:0 0 0 2px rgba(78,161,255,.15)}
-  select{cursor:pointer}
-  label.chk{display:flex;align-items:center;gap:7px;cursor:pointer;user-select:none}
-  input[type=checkbox]{width:15px;height:15px;accent-color:var(--acc);cursor:pointer}
-  .btn{
-    padding:7px 13px;background:var(--bg3);border:1px solid var(--line);border-radius:7px;
-    cursor:pointer;transition:.15s;white-space:nowrap
+  @media(max-width:760px){
+    :root{--sidebar:0px;--bar:57px;--gutter:18px}
+    #toasts{top:max(0px,env(safe-area-inset-top))}
+    .toast{padding:9px 14px;margin-top:7px}
+    #sidebar{display:none;position:fixed;inset:0 auto 0 0;width:min(260px,88vw);padding:8px 13px 0;z-index:6}
+    #app[data-drawer=sidebar] #sidebar{display:flex}
+    #menu,.brand .dismiss{display:inline-flex}
+    .brand .dismiss{margin-left:auto;color:#c6d5ce}
+    #menu{margin-left:-7px}
+    header{gap:11px}
+    h1{font-size:18px}
+    .sheet{padding-bottom:25px}
+    #taskbar{padding:12px 0}
+    .chat-head{padding-top:12px}
+    .quick{margin-bottom:10px}
+    .composer{padding:10px 0 max(15px,env(safe-area-inset-bottom))}
+    .btn.sm{min-height:33px}
+    section{padding:22px 0}
+    .grid2{grid-template-columns:minmax(0,1fr);padding:9px 13px}
+    #sections{gap:20px}
+    #sections button{min-height:48px;font-size:13px}
+    .logbar .filter{flex:1 1 110px}
+    #log-hint{display:none}
+    .savebar{padding-bottom:max(14px,env(safe-area-inset-bottom))}
   }
-  .btn:hover{background:#252e39;border-color:#3d444d}
-  .btn:active{transform:translateY(1px)}
-  .btn.primary{background:var(--acc);border-color:var(--acc);color:#06121f;font-weight:700}
-  .btn.primary:hover{background:#66b0ff}
-  .btn.danger{background:#3d1417;border-color:#6e2226;color:#ff9d95}
-  .btn.danger:hover{background:#4d1a1e}
-  .btn.sm{padding:4px 9px;font-size:11px}
-  .btn:disabled{opacity:.45;cursor:not-allowed}
-
-  /* ---------- 命令区 ---------- */
-  #chatlog{
-    height:clamp(220px,45vh,520px);overflow-y:auto;padding:10px 12px;display:flex;flex-direction:column;gap:5px;flex:none;-webkit-overflow-scrolling:touch
+  @media(max-width:570px){
+    :root{--gutter:16px}
+    .signal,#people{font-size:12px}
+    #overview{gap:8px}
+    #conn{display:none}
+    #conn.err{display:inline-flex;padding:0;border:0}
+    header:has(#conn.err) :is(#people,#srv-glance){display:none}
+    #taskbar{gap:8px}
+    #taskbar>.ico{display:none}
+    .quick{overflow:auto;flex-wrap:nowrap;scrollbar-width:none;margin-right:calc(-1 * var(--gutter));padding-right:var(--gutter)}
+    .quick::-webkit-scrollbar{display:none}
+    .quick button{padding:8px 10px;font-size:13px;min-height:36px;flex:none}
+    .field,#tab-skills .field{grid-template-columns:minmax(0,1fr);gap:8px}
+    #cmd,input:not([type=checkbox]),select,.filter input[type=search]{font-size:16px}
+    .moditem{gap:8px}
+    .moditem .nm{flex:1 1 100%}
+    .moditem .meta{width:100%;margin:0 0 2px}
+    .scene{width:191px;max-width:78%}
+    #empty strong{margin-top:8px}
+    .btn{padding-inline:11px}
+    .btn.sm{padding-inline:8px}
+    .row,.logbar{gap:8px}
+    .hintbar{font-size:12px}
+    .inner{gap:17px}
+    .msg{column-gap:10px}
+    .body{gap:13px}
+    #tab-skills .filter{flex:1 1 130px}
+    #log{font-size:12px}
   }
-  .msg{padding:5px 9px;border-radius:7px;background:var(--bg3);max-width:88%;word-break:break-word}
-  .msg.me{align-self:flex-end;background:#16324f}
-  .msg.bot{align-self:flex-start;background:#1e2a1f}
-  .msg.sys{align-self:center;background:transparent;color:var(--fg3);font-size:11px;max-width:100%}
-  .msg .who{font-size:10px;color:var(--fg3);display:block;margin-bottom:2px}
-  .inputbar{display:flex;gap:8px;padding:10px;border-top:1px solid var(--line);background:var(--bg3);flex-wrap:wrap}
-  .quick{display:flex;gap:6px;flex-wrap:wrap;padding:9px 10px;border-top:1px solid var(--line)}
-
-  /* ---------- 日志 ---------- */
-  #log{height:clamp(240px,55vh,640px);overflow-y:auto;padding:8px 10px;font-size:11.5px;line-height:1.6;-webkit-overflow-scrolling:touch}
-  #log div{white-space:pre-wrap;word-break:break-word;border-bottom:1px solid rgba(38,46,56,.5);padding:1px 0}
-  .l-chat{color:#7ee787}
-  .l-task{color:var(--purple)}
-  .l-step{color:#79c0ff}
-  .l-ok{color:var(--ok)}
-  .l-warn{color:var(--warn)}
-  .l-err{color:var(--err)}
-  .l-time{color:var(--fg3)}
-
-  /* ---------- 实体/背包 ---------- */
-  .chips{display:flex;flex-wrap:wrap;gap:5px}
-  .chip{
-    padding:2px 7px;border-radius:5px;background:var(--bg3);border:1px solid var(--line);
-    font-size:11px;display:inline-flex;gap:5px;align-items:center
+  @media(max-width:440px){
+    #people{display:none}
+    #status-toggle .ico{display:none}
+    header{gap:9px}
+    #srv-glance,#conn{font-size:11.5px}
+    .btn.sm{font-size:12px}
   }
-  .chip b{color:var(--acc);font-weight:600}
-  .chip.hostile{border-color:#5c2020;background:#2a1416}
-  .chip.drop{border-color:#1d3a5c;background:#111f2e}
-
-  /* ---------- 设置 ---------- */
-  .sgroup{border:1px solid var(--line);border-radius:9px;overflow:hidden}
-  .sgroup>summary{
-    padding:9px 12px;background:var(--bg3);cursor:pointer;font-weight:600;color:var(--fg2);
-    list-style:none;display:flex;justify-content:space-between;align-items:center
+  @media(max-height:520px){
+    #empty .scene{display:none}
+    #taskbar,.chat-head,.composer{padding-block:5px}
+    .quick{overflow:auto;flex-wrap:nowrap;margin-bottom:4px}
+    .quick button{flex:none}
+    :root{--bar:46px}
   }
-  .sgroup>summary::-webkit-details-marker{display:none}
-  .sgroup>summary::after{content:"▾";transition:.2s}
-  .sgroup[open]>summary::after{transform:rotate(180deg)}
-  .sgroup .inner{padding:12px;display:flex;flex-direction:column;gap:11px}
-  .field{display:grid;grid-template-columns:170px 1fr;gap:10px;align-items:center}
-  .field .lbl{color:var(--fg2);font-size:12px}
-  .field .lbl small{display:block;color:var(--fg3);font-size:10.5px;line-height:1.4;margin-top:1px}
-  .field .lbl .rec{color:var(--warn);font-size:10px}
-
-  /* ---------- 模组 / 插件 ---------- */
-  .dropzone{
-    border:1.5px dashed #33404f;border-radius:9px;padding:18px;text-align:center;
-    cursor:pointer;transition:.15s;background:#101519;display:block
-  }
-  .dropzone:hover,.dropzone.over{border-color:var(--acc);background:#12202e;color:#9cc7ff}
-  .dropzone b{display:block;font-size:13px;margin-bottom:3px}
-  .prog{display:none;height:5px;background:#0b0e12;border-radius:3px;margin-top:11px;overflow:hidden;border:1px solid var(--line)}
-  .prog.on{display:block}
-  .prog>i{display:block;height:100%;width:0;background:var(--acc);transition:width .15s}
-  .moditem{display:flex;align-items:center;gap:8px;flex-wrap:wrap;row-gap:6px;padding:8px 10px;border-bottom:1px solid rgba(38,46,56,.6)}
-  .moditem:last-child{border-bottom:0}
-  .moditem.off .nm{color:var(--fg3)}
-  .moditem .nm{flex:1 1 160px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .moditem .meta{color:var(--fg3);font-size:11px;white-space:nowrap}
-  .note{padding:9px 11px;border-radius:8px;background:#2a2113;border:1px solid #4d3d1a;color:#e3b341;font-size:11.5px;line-height:1.65}
-  .note.acc{background:#0f1e2e;border-color:#1d3a5c;color:#9cc7ff}
-  .note.err{background:#2a1416;border-color:#5c2020;color:#ff9d95}
-  .hit{display:flex;gap:9px;align-items:flex-start;padding:9px;border:1px solid var(--line);border-radius:8px;margin-top:7px;background:#12171d}
-  .hit img{width:32px;height:32px;border-radius:6px;background:#0b0e12;flex:0 0 auto}
-  .hit .info{flex:1;min-width:0}
-  .hit .t{font-weight:600}
-  .hit .d{color:var(--fg2);font-size:11.5px;margin:2px 0 5px;line-height:1.5}
-  .hintbar{
-    display:flex;align-items:center;gap:10px;justify-content:space-between;flex-wrap:wrap;
-    padding:9px 12px;border-top:1px solid var(--line);color:var(--fg2);font-size:11.5px;background:var(--bg3)
-  }
-
-  /* ---------- Toast ---------- */
-  #toasts{position:fixed;right:16px;bottom:16px;display:flex;flex-direction:column;gap:8px;z-index:99;max-width:420px}
-  .toast{
-    padding:9px 13px;border-radius:8px;background:var(--bg3);border:1px solid var(--line);
-    box-shadow:0 6px 22px rgba(0,0,0,.5);animation:in .2s;font-size:12px
-  }
-  .toast.ok{border-color:#1f4d28;color:#7ee787}
-  .toast.warn{border-color:#4d3d1a;color:#e3b341}
-  .toast.err{border-color:#5c2020;color:#ff9d95}
-  @keyframes in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
-
-  @media (max-width:1100px){
-    main{display:flex;flex-direction:column;overflow:visible;padding:10px;gap:10px}
-    .col{overflow:visible;min-height:0}
-    .col.left{overflow:visible;padding-right:0}
-    .tabs{width:100%;overflow-x:auto;flex-wrap:nowrap}
-    .tabs button{flex:0 0 auto}
-    .field{grid-template-columns:1fr;gap:5px}
-  }
-  @media (max-width:640px){
-    header{padding:8px 10px;gap:6px}
-    .brand{font-size:13px}
-    header .pill{font-size:10.5px;padding:2px 6px}
-    main{padding:6px;gap:8px}
-    .grid2{grid-template-columns:1fr}
-    .dropzone{padding:14px}
-    #chatlog{height:42vh}
-    #log{height:50vh}
+  @media(max-height:370px){
+    .chat-head,.quick,#empty span{display:none}
   }
 </style>
 </head>
 <body>
-<div id="app">
+<div id="app" data-tab="console">
+  <button id="scrim" aria-label="关闭侧栏" tabindex="-1" hidden></button>
+  <aside id="sidebar" aria-label="主菜单">
+    <div class="brand"><svg viewBox="0 0 32 32" class="mark" aria-hidden="true">
+  <path fill="#abe2a4" d="M16 1 30 8.5 16 16 2 8.5z"/>
+  <path fill="#6fc28b" d="M2 8.5 16 16v15L2 23.5z"/>
+  <path fill="#409773" d="M30 8.5 16 16v15l14-7.5z"/>
+  <path fill="#1e433a" d="M5.5 14.5 9 16.4v4.1l-3.5-1.9zm17 2.1 4-2.1v4.1l-4 2.1z"/>
+</svg>MC-AI<button class="icon-btn dismiss" aria-label="关闭菜单"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M6 18 18 6"/></svg></button></div>
+    <nav class="tabs" aria-label="主导航">
+      <div class="group">机器人</div>
+      <button data-tab="console" class="active" aria-current="page"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v16H4z M8 9l3 3-3 3m5 0h3"/></svg>控制台</button>
+      <button data-tab="skills"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="m14 4 6 6m-2-8 4 4M3 21l12-12m-3-6 9 9-5-1-5-5-5-1z"/></svg>技能库</button>
+      <div class="group">游戏管理</div>
+      <button data-tab="system"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v6H3z M3 14h18v6H3z M7 7h.5M7 17h.5"/></svg>服务器</button>
+      <button data-tab="worlds"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 7l6-3 8 3 6-3v13l-6 3-8-3-6 3z M8 4v13m8-10v13"/></svg>世界存档</button>
+      <button data-tab="addons"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5m-9 5v10M7.5 4.5l9 5v4"/></svg>插件与模组</button>
+      <div class="group">系统</div>
+      <button data-tab="log"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 2.5h10L19 7v14.5H5z M14 3v5h5m-10 4h6m-6 4h6"/></svg>运行日志</button>
+      <button data-tab="settings"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h4m4 0h10M3 12h10m4 0h4M3 18h5m4 0h9M7 4h4v4H7zm6 6h4v4h-4zm-5 6h4v4H8z"/></svg>高级设置</button>
+    </nav>
+    <div class="account">
+      <a href="/account"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3a6 6 0 1 1-3 11.2L5 21H2v-4l6.8-6.2A6 6 0 0 1 14 3z M16 7h.1"/></svg>修改密码</a>
+      <button id="logout"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4H4v16h6m-1-8h12m-4-4 4 4-4 4"/></svg>退出登录</button>
+    </div>
+  </aside>
+
   <header>
-    <div class="brand">MC<span>·</span>AI 控制台</div>
-    <span class="pill" id="conn"><i class="dot off"></i><span>连接中…</span></span>
-    <span class="pill" id="p-name">角色 —</span>
-    <span class="pill" id="p-pos">坐标 —</span>
-    <span class="pill" id="p-llm">LLM —</span>
-    <span class="pill" id="p-task">空闲</span>
-    <div style="flex:1"></div>
-    <button class="btn danger sm" id="btn-stop">🛑 中断任务</button>
-    <button class="btn sm" id="btn-reconnect">🔄 重连服务器</button>
+    <button class="icon-btn" id="menu" aria-label="打开菜单" aria-expanded="false" aria-controls="sidebar"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+    <h1 id="page-title">控制台</h1>
+    <div id="overview">
+      <span id="srv-glance" class="signal">读取中</span>
+      <span id="people" title="在线玩家"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4a3.5 3.5 0 1 0 .1 0 M3 20v-2a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v2M16 4a3.5 3.5 0 0 1 0 7m2 2a5 5 0 0 1 3 5v2"/></svg><span id="online-count">—</span></span>
+      <span id="conn" class="signal">连接中</span>
+    </div>
+    <button class="btn sm" id="status-toggle" aria-expanded="false" aria-controls="inspector"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16v13H4zm8-4v4m-1-4h2m-5 9v2m8-2v2M2 11v5m20-5v5"/></svg>角色状态</button>
   </header>
 
   <main>
-    <!-- ================= 左栏 ================= -->
-    <div class="col left">
-      <div class="card">
-        <h3>状态</h3>
-        <div class="body" style="display:flex;flex-direction:column;gap:9px">
-          <div class="row"><span class="muted" style="width:34px">生命</span>
-            <span class="bar hp"><i id="hp" style="width:0%"></i></span>
-            <span class="dim" id="hp-t" style="width:52px;text-align:right">—</span></div>
-          <div class="row"><span class="muted" style="width:34px">饥饿</span>
-            <span class="bar food"><i id="fd" style="width:0%"></i></span>
-            <span class="dim" id="fd-t" style="width:52px;text-align:right">—</span></div>
-          <div class="grid2" style="margin-top:3px">
-            <div class="kv"><span class="k">维度</span><span class="v" id="s-dim">—</span></div>
-            <div class="kv"><span class="k">模式</span><span class="v" id="s-mode">—</span></div>
-            <div class="kv"><span class="k">时间</span><span class="v" id="s-time">—</span></div>
-            <div class="kv"><span class="k">天气</span><span class="v" id="s-weather">—</span></div>
-            <div class="kv"><span class="k">脚下</span><span class="v" id="s-below">—</span></div>
-            <div class="kv"><span class="k">手持</span><span class="v" id="s-held">—</span></div>
-          </div>
-        </div>
+    <div id="taskbar">
+      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14v16H5zM9 3h6v4H9zm0 9h6m-6 4h4"/></svg><span class="muted">当前任务</span>
+      <span id="p-task">—</span>
+      <button class="btn sm danger" id="btn-stop" disabled><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14v14H5z"/></svg>中断任务</button>
+    </div>
+    <div class="panel active" id="tab-console">
+      <div class="chat-head">
+        <h2>游戏对话</h2>
+        <button class="quiet" id="clear-chat" title="只清除本页消息" disabled><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M9 3h6M6 6l1 15h10l1-15m-8 4v7m4-7v7"/></svg>清空</button>
       </div>
-
-      <div class="card">
-        <h3>背包 <span class="dim" id="inv-count"></span></h3>
-        <div class="body tight"><div class="chips" id="inv"><span class="dim">空</span></div></div>
-      </div>
-
-      <div class="card">
-        <h3>周围环境</h3>
-        <div class="body" style="display:flex;flex-direction:column;gap:9px">
-          <div><div class="dim" style="margin-bottom:4px">玩家</div><div class="chips" id="e-players"><span class="dim">无</span></div></div>
-          <div><div class="dim" style="margin-bottom:4px">敌对生物</div><div class="chips" id="e-hostile"><span class="dim">无</span></div></div>
-          <div><div class="dim" style="margin-bottom:4px">被动生物</div><div class="chips" id="e-passive"><span class="dim">无</span></div></div>
-          <div><div class="dim" style="margin-bottom:4px">掉落物</div><div class="chips" id="e-drops"><span class="dim">无</span></div></div>
+      <div id="transcript">
+        <div id="empty">
+          <svg class="scene" viewBox="0 0 136 60" shape-rendering="crispEdges" aria-hidden="true">
+  <defs>
+    <g id="spruce">
+      <path fill="#815a40" d="M-1 0h3v-10h-3z"/>
+      <path fill="#24554a" d="M-1-28h2v4h2v4h2v3H3v2h2v2h2v3H4v2h3v2h2v3H-8v-3h2v-2h2v-2h-2v-3h2v-2h2v-2h-2v-3h2v-4h1z"/>
+      <path fill="#468064" d="M-1-28h2v6H0v2h-2v2h-2v-2h2v-4h1zm-1 11h3v2H0v2h-2v1h-4v-1h2v-2h2zm-2 7h3v2h-1v2h-3v1h-3v-1h2v-2h2z"/>
+    </g>
+    <path id="cloud" d="M0 0h4v-2h3v-2h7v2h3v2h6v2H0z"/>
+  </defs>
+  <g fill="#deebe7"><use href="#cloud" x="15" y="17"/><use href="#cloud" x="70" y="8"/><use href="#cloud" x="105" y="18"/></g>
+  <path fill="#f5c565" d="M94 12h8v2h2v8h-2v2h-8v-2h-2v-8h2z"/>
+  <path fill="#d3e4e1" d="M4 41h8v-5h5v-6h6v-5h6v5h7v-6h5v-4h4v-5h8v5h4v4h4v4h8v-5h5v-4h6v5h5v4h5v4h5v-4h7v-3h7v5h7v4h6v7z"/>
+  <path fill="#9cbeba" d="M6 40h13v-3h6v-4h6v-3h5v-6h5v-4h4v-2h3v9h4v3h7v3h7v-4h4v-3h3v-4h3v9h5v6h31v5z"/>
+  <path fill="#77a490" d="M2 44h7v-5h8v-3h6v-3h8v4h7v4h39v-4h11v-3h9v-4h11v3h8v4h7v4h9v5H2z"/>
+  <path fill="#427968" d="M0 46h12v-4h12v-3h9v2h10v2h28v-3h28v-3h10v3h10v2h11v4h6v3H0z"/>
+  <use href="#spruce" x="18" y="47"/><use href="#spruce" x="34" y="42"/>
+  <path fill="#ede6da" d="M64 19h3v-4h3v-3h-6v-2h-3v4h4v2h-1z"/>
+  <path fill="#50483e" d="M63 19h5v12h-5z"/>
+  <path fill="#946340" d="M42 34h36v12H42z"/>
+  <path fill="#d5a16b" d="M44 46V33h2v-3h3v-3h6v3h3v3h2v13z"/>
+  <path fill="#6d4936" d="M40 35h2v-3h3v-3h3v-3h2v-2h4v2h3v3h3v3h3v1h17v3H62v-2h-3v-2h-3v-2h-2v-2h-4v2h-2v2h-2v2h-2v2h-4zm9 2h6v9h-6zm12 0h2v9h-2zm15 0h2v9h-2z"/>
+  <path fill="#bc6540" d="M52 24h18v2h3v3h3v3h4v2H62v-2h-2v-3h-3v-3h-5z"/>
+  <path stroke="#e29459" stroke-width="2" d="M50 25h20m-13 3h16m-12 3h15"/>
+  <path fill="#ffdc87" d="M50 32h4v3h-4zm16 6h3v4h-3zm4 0h3v4h-3z"/>
+  <use href="#spruce" x="91" y="45"/><use href="#spruce" x="108" y="40"/><use href="#spruce" x="118" y="49"/>
+  <path fill="#ace0dc" d="M4 47h128v3h-14v3h-12v2H72v4H50v-2H20v-3H9v-2H4z"/>
+  <path fill="#81b4a2" d="M0 47h63v2H37v3H8v-2H0zm78-1h58v3h-14v2H93v-2H78z"/>
+  <path fill="#91b96c" d="M0 45h8v-2h21v2h10v-2h10v2h31v-2h9v2h24v-2h16v3h7v2H85v-1H49v1H0z"/>
+  <path fill="#376657" d="M0 48h36v2h10v2H11v-2H0zm96 0h40v2h-12v2h-18v-2H96z"/>
+  <path fill="#fff" d="M63 50h17v1H63zm-12 3h17v1H51zm25 1h13v1H76zm-37 3h15v1H39z"/>
+</svg>
+          <strong>还没有消息</strong>
+          <span>游戏里的聊天会同步到这里</span>
         </div>
+        <div id="chatlog" role="log" aria-label="游戏对话" aria-live="polite"></div>
+      </div>
+      <div class="composer">
+        <div class="quick" aria-label="快捷指令">
+          <button data-quick="报告你现在的坐标、生命、饥饿和背包里有什么"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h5l3-8 4 16 2-8h4"/></svg>报告状态</button>
+          <button data-skill="eat"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8c4-3 10-1 9 5s-4 9-9 7c-5 2-8-1-9-7s5-8 9-5zm0 0c0-3-1-4-3-5m4 2q1-4 5-3-1 4-5 3"/></svg>进食</button>
+          <button data-quick="砍10个原木" title="砍 10 个原木"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 5 11h3l-5 7h18l-5-7h3zM12 18v4"/></svg>砍木 ×10</button>
+          <button data-quick="挖10个石头" title="挖 10 个石头"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="m14 4 6 6m-2-8 4 4M3 21l12-12m-3-6 9 9-5-1-5-5-5-1z"/></svg>挖石 ×10</button>
+          <button data-skill="sleep"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 14A9 9 0 0 1 10 3.5 9 9 0 1 0 20.5 14z"/></svg>睡觉</button>
+          <button data-quick="回到世界出生点附近"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 11l10-8 10 8M5 10v11h5v-7h4v7h5V10"/></svg>回出生点</button>
+          <button data-quick="把背包里的东西整理一下，多余的放进箱子"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 21V10a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v11zM9 4V2h6v2M7 21v-8h10v8M10 9h4"/></svg>整理背包</button>
+        </div>
+        <form class="inputbar">
+          <input type="text" id="cmd" aria-label="机器人指令" placeholder="输入给机器人的指令…" autocomplete="off">
+          <button class="btn primary" id="btn-send">发送<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></button>
+        </form>
       </div>
     </div>
 
-    <!-- ================= 右栏 ================= -->
-    <div class="col">
-      <div class="tabs">
-        <button data-tab="console" class="active">💬 控制台</button>
-        <button data-tab="skills">🕹 技能</button>
-        <button data-tab="addons">🧩 模组</button>
-        <button data-tab="worlds">🗂 存档</button>
-        <button data-tab="system">🖥 系统</button>
-        <button data-tab="settings">⚙️ 高级设置</button>
-        <button data-tab="log">📜 日志</button>
-      </div>
-
-      <!-- 控制台 -->
-      <div class="panel active" id="tab-console">
-        <div class="card" style="display:flex;flex-direction:column">
-          <h3>游戏内对话 <span class="dim">在游戏聊天栏 & 这里都能指挥它</span></h3>
-          <div id="chatlog"></div>
-          <div class="quick">
-            <button class="btn sm" data-quick="报告你现在的坐标、生命、饥饿和背包里有什么">📊 报告状态</button>
-            <button class="btn sm" data-skill="eat">🍖 吃东西</button>
-            <button class="btn sm" data-quick="砍10个原木">🌲 砍10个原木</button>
-            <button class="btn sm" data-quick="挖10个石头">⛏️ 挖10个石头</button>
-            <button class="btn sm" data-skill="sleep">🌙 睡觉</button>
-            <button class="btn sm" data-quick="回到世界出生点附近">🏠 回出生点</button>
-            <button class="btn sm" data-quick="把背包里的东西整理一下，多余的放进箱子">📦 整理背包</button>
+    <div class="panel" id="tab-skills">
+      <div class="sheet">
+        <section>
+          <h2>执行动作</h2>
+          <div class="body">
+            <label for="sk-select" class="field"><span class="lbl">动作</span><select id="sk-select"></select></label>
+            <div id="sk-desc" class="muted"></div>
+            <div id="sk-args"></div>
+            <div class="row"><button class="btn primary" id="sk-run">执行动作</button><span class="dim" id="sk-status"></span></div>
           </div>
-          <div class="inputbar">
-            <input type="text" id="cmd" placeholder="给它下指令，例如：帮我砍3个原木然后做个工作台…（Enter 发送）" autocomplete="off">
-            <button class="btn primary" id="btn-send">发送</button>
+        </section>
+        <section>
+          <div class="row"><h2>全部技能</h2><span class="dim" id="skill-count"></span>
+            <label class="filter"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3a7 7 0 1 0 .1 0M15 15l6 6"/></svg><input id="skill-search" type="search" placeholder="搜索名称或说明" aria-label="搜索技能"></label>
           </div>
-        </div>
+          <div id="sk-all"></div>
+        </section>
       </div>
-
-      <!-- 技能 -->
-      <div class="panel" id="tab-skills">
-        <div class="card">
-          <h3>手动执行单个动作 <span class="dim">绕过 LLM，直接控制</span></h3>
-          <div class="body" style="display:flex;flex-direction:column;gap:11px">
-            <div class="field">
-              <div class="lbl">动作</div>
-              <select id="sk-select"></select>
-            </div>
-            <div id="sk-desc" class="dim" style="font-size:11.5px"></div>
-            <div id="sk-args" style="display:flex;flex-direction:column;gap:9px"></div>
-            <div class="row">
-              <button class="btn primary" id="sk-run">▶ 执行</button>
-              <span class="dim" id="sk-status"></span>
-            </div>
-          </div>
-        </div>
-        <div class="card">
-          <h3>动作一览</h3>
-          <div class="body tight"><div class="chips" id="sk-all"></div></div>
-        </div>
-      </div>
-
-      <!-- 模组 -->
-      <div class="panel" id="tab-addons">
-        <div class="card">
-          <h3>服务端类型 <span class="pill" id="ad-badge">读取中…</span></h3>
-          <div class="body" style="display:flex;flex-direction:column;gap:10px">
+    </div>
+    <div class="panel" id="tab-addons">
+      <div class="sheet">
+        <section>
+          <h2>服务端类型 <span class="pill" id="ad-badge">读取中</span></h2>
+          <div class="body">
             <div class="grid2">
-              <div class="kv"><span class="k">类型</span><span class="v" id="ad-type">—</span></div>
-              <div class="kv"><span class="k">游戏版本</span><span class="v" id="ad-ver">—</span></div>
-              <div class="kv"><span class="k">安装目录</span><span class="v" id="ad-dir">—</span></div>
-              <div class="kv"><span class="k">已装插件/模组</span><span class="v" id="ad-count">—</span></div>
+              <div class="kv"><span>类型</span><span id="ad-type">—</span></div>
+            <div class="kv"><span>游戏版本</span><span id="ad-ver">—</span></div>
+            <div class="kv"><span>安装目录</span><span id="ad-dir">—</span></div>
+            <div class="kv"><span>已安装</span><span id="ad-count">—</span></div>
             </div>
             <div id="ad-why" class="note" style="display:none"></div>
-            <div class="row" id="ad-switch" style="flex-wrap:wrap"></div>
+            <div class="row" id="ad-switch"></div>
           </div>
-        </div>
-
-        <div class="card">
-          <h3>安装 <span class="dim">拖 jar 上传，或从 Modrinth 在线装</span></h3>
-          <div class="body" style="display:flex;flex-direction:column;gap:10px">
-            <div class="dropzone" id="ad-drop">
-              <b>把 .jar 拖到这里</b>
-              <div class="dim">或点击选择文件（支持多选）</div>
-              <div class="prog" id="ad-prog"><i></i></div>
-            </div>
+        </section>
+        <section>
+          <h2>安装插件或模组</h2>
+          <div class="body">
+            <button class="dropzone" id="ad-drop">
+              <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 16v4h16v-4m-8 0V3m-5 5 5-5 5 5"/></svg>拖入 .jar 文件，或点击选择
+              <span class="prog" id="ad-prog"><i></i></span>
+            </button>
             <input type="file" id="ad-file" accept=".jar" multiple hidden>
             <div class="row">
-              <input type="text" id="ad-q" placeholder="Modrinth 搜索，如 luckperms / essentials / viaversion（回车即搜）">
-              <button class="btn primary" id="ad-search-btn">🔍 搜索</button>
+              <input type="search" id="ad-q" aria-label="搜索 Modrinth" placeholder="在 Modrinth 搜索插件或模组">
+              <button class="btn primary" id="ad-search-btn">搜索</button>
             </div>
             <div id="ad-results"></div>
           </div>
-        </div>
-
-        <div class="card">
-          <h3>已安装 <span class="dim" id="ad-list-hint"></span>
-            <button class="btn sm" id="ad-refresh">↺ 刷新</button>
-          </h3>
-          <div class="body tight"><div id="ad-list"><div class="dim" style="padding:4px">加载中…</div></div></div>
+        </section>
+        <section>
+          <div class="row">
+            <h2>已安装 <span class="dim" id="ad-list-hint"></span></h2>
+            <button class="quiet push" id="ad-refresh"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 5v5h-5M4 19v-5h5m11-4a8.2 8.2 0 0 0-15-2m-1 6a8.2 8.2 0 0 0 15 2"/></svg>刷新</button>
+          </div>
+          <div id="ad-list" class="list">加载中…</div>
           <div class="hintbar">
-            <span>增删 / 启停之后要重启服务器才会生效</span>
-            <button class="btn sm primary" id="ad-restart">♻️ 重启服务器</button>
+            <span>安装、删除或更改启用状态后，重启服务器生效。</span>
+            <button class="btn sm" id="ad-restart">重启服务器</button>
           </div>
-        </div>
+        </section>
       </div>
+    </div>
 
-      <!-- 存档 -->
-      <div class="panel" id="tab-worlds">
-        <div class="card">
-          <h3>存档管理 <span class="pill" id="wd-badge">读取中…</span></h3>
-          <div class="body" style="display:flex;flex-direction:column;gap:10px">
+    <div class="panel" id="tab-worlds">
+      <div class="sheet">
+        <section>
+          <div class="row">
+            <h2>当前世界 <span class="pill" id="wd-badge">读取中</span></h2>
+            <button class="quiet push" id="wd-refresh"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 5v5h-5M4 19v-5h5m11-4a8.2 8.2 0 0 0-15-2m-1 6a8.2 8.2 0 0 0 15 2"/></svg>刷新</button>
+          </div>
+          <div class="body">
             <div class="grid2">
-              <div class="kv"><span class="k">当前存档</span><span class="v" id="wd-current">—</span></div>
-              <div class="kv"><span class="k">世界 / 备份</span><span class="v" id="wd-count">—</span></div>
+              <div class="kv"><span>存档名</span><span id="wd-current">—</span></div>
+            <div class="kv"><span>数量</span><span id="wd-count">—</span></div>
             </div>
             <div class="row">
-              <input type="text" id="wd-new" placeholder="新存档名，如：生存二周目 / test" autocomplete="off">
-              <button class="btn primary" id="wd-create">＋ 新建并切换</button>
+              <input type="text" id="wd-new" placeholder="新存档名" aria-label="新存档名" autocomplete="off">
+              <button class="btn primary" id="wd-create"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg>新建并切换</button>
             </div>
-            <div class="note acc">
-              切换 / 新建 / 恢复备份 / 重命名当前存档 都会<b>重启服务器</b>（先存盘再停），玩家会掉线约 30~90 秒；备份不会停服。
-              恢复备份时同名旧世界会移到 <code>/data/world-backups/trash</code>。<br>
-              🤖 每个存档可单独绑定机器人：<b>已绑定</b>的存档在切换或启动服务器时会自动拉起 AI 机器人，<b>未绑定</b>则不会。
-            </div>
-            <div class="row" style="justify-content:space-between">
-              <span class="dim" id="wd-busy" style="font-size:11.5px"></span>
-              <button class="btn sm" id="wd-refresh">↺ 刷新</button>
-            </div>
+            <div class="note">新建、切换、恢复或重命名当前存档会重启服务器，玩家将离线约 30–90 秒。备份无需停服。</div>
+            <span id="wd-busy" role="status"></span>
           </div>
-        </div>
-
-        <div class="card">
-          <h3>世界存档 <span class="dim" id="wd-list-hint"></span></h3>
-          <div class="body tight"><div id="wd-list"><div class="dim" style="padding:4px">加载中…</div></div></div>
-        </div>
-
-        <div class="card">
-          <h3>备份 <span class="dim">tar.gz，保存在 /data/world-backups</span></h3>
-          <div class="body tight"><div id="wd-backups"><div class="dim" style="padding:4px">加载中…</div></div></div>
-        </div>
+        </section>
+        <section>
+          <h2>世界列表 <span class="dim" id="wd-list-hint"></span></h2>
+          <p class="dim">绑定机器人后，启动或切换到该世界时机器人会自动进服。</p>
+          <div id="wd-list" class="list">加载中…</div>
+        </section>
+        <section>
+          <h2>存档备份</h2>
+          <p class="dim">备份保存在 <code>/data/world-backups</code>。恢复时，同名旧存档会移入该目录的 <code>trash</code> 文件夹。</p>
+          <div id="wd-backups" class="list">加载中…</div>
+        </section>
       </div>
+    </div>
 
-      <!-- 系统 -->
-      <div class="panel" id="tab-system">
-        <div class="card">
-          <h3>Minecraft 服务器 <span class="pill" id="srv-badge">—</span></h3>
-          <div class="body" style="display:flex;flex-direction:column;gap:11px">
+    <div class="panel" id="tab-system" data-view="overview">
+      <div class="sheet">
+        <nav id="sections" aria-label="服务器管理">
+          <button data-view="overview" aria-current="page">运行状态</button>
+          <button data-view="update">版本更新</button>
+          <button data-view="players">玩家权限</button>
+          <button data-view="view">视距设置</button>
+          <button data-view="apps">应用下载</button>
+        </nav>
+        <section data-section="overview">
+          <h2>Minecraft 服务器 <span class="pill" id="srv-badge">—</span></h2>
+          <div class="body">
             <div class="grid2">
-              <div class="kv"><span class="k">容器</span><span class="v" id="srv-container">—</span></div>
-              <div class="kv"><span class="k">运行状态</span><span class="v" id="srv-status">—</span></div>
-              <div class="kv"><span class="k">健康检查</span><span class="v" id="srv-health">—</span></div>
-              <div class="kv"><span class="k">已运行</span><span class="v" id="srv-uptime">—</span></div>
-              <div class="kv"><span class="k">在线玩家</span><span class="v" id="srv-players">—</span></div>
-              <div class="kv"><span class="k">退出码</span><span class="v" id="srv-exit">—</span></div>
+              <div class="kv"><span>容器</span><span id="srv-container">—</span></div>
+            <div class="kv"><span>健康检查</span><span id="srv-health">—</span></div>
+            <div class="kv"><span>已运行</span><span id="srv-uptime">—</span></div>
+            <div class="kv"><span>在线玩家</span><span id="srv-players">—</span></div>
+            <div class="kv"><span>退出码</span><span id="srv-exit"></span></div>
             </div>
             <div class="row">
-              <button class="btn" id="srv-start">▶ 启动服务器</button>
-              <button class="btn" id="srv-restart">♻️ 重启服务器</button>
-              <button class="btn danger" id="srv-stop">⏹ 关闭服务器</button>
+              <button class="btn" id="srv-start">启动服务器</button>
+              <button class="btn" id="srv-restart">重启服务器</button>
+              <button class="btn danger" id="srv-stop">关闭服务器</button>
             </div>
-            <div class="dim" style="font-size:11.5px">
-              关闭走的是优雅流程：先 RCON <code>save-all</code> 存盘，再给容器发 SIGTERM
-              让服务端正常收尾；关服期间 bot 会自动暂停重连，不会刷屏重试。
-            </div>
+            <div class="dim">关服前会自动存盘，关服期间机器人暂停重连。</div>
           </div>
-        </div>
-
-        <div class="card">
-          <h3>🔄 服务端更新 <span class="pill" id="up-badge">—</span></h3>
-          <div class="body" style="display:flex;flex-direction:column;gap:10px">
+        </section>
+        <section data-section="overview">
+          <h2>机器人进程 <span class="pill" id="bot-badge">—</span></h2>
+          <div class="body">
             <div class="grid2">
-              <div class="kv"><span class="k">当前版本</span><span class="v" id="up-cur">—</span></div>
-              <div class="kv"><span class="k">最新正式版</span><span class="v" id="up-latest">—</span></div>
-              <div class="kv"><span class="k">bot 最高支持</span><span class="v" id="up-bot">—</span></div>
-              <div class="kv"><span class="k">最新版兼容性</span><span class="v" id="up-compat">—</span></div>
-              <div class="kv"><span class="k">自动更新</span><span class="v" id="up-auto">—</span></div>
-              <div class="kv"><span class="k">上次检查</span><span class="v" id="up-checked">—</span></div>
+              <div class="kv"><span>角色名</span><span id="bot-name">—</span></div>
+            <div class="kv"><span>进程号</span><span id="bot-pid">—</span></div>
+            <div class="kv"><span>已运行</span><span id="bot-uptime">—</span></div>
+            <div class="kv"><span>重启次数</span><span id="bot-restarts">—</span></div>
+            </div>
+            <div class="row">
+              <button class="btn" id="bot-start">启动机器人</button>
+              <button class="btn" id="bot-restart">重启机器人</button>
+              <button class="btn danger" id="bot-stop">停止机器人</button>
+            </div>
+            <div class="dim">重启会重新读取配置。停止机器人后，管理页仍可使用。</div>
+          </div>
+        </section>
+        <section data-section="update" hidden>
+          <h2>服务端更新 <span class="pill" id="up-badge">—</span></h2>
+          <div class="body">
+            <div class="grid2">
+              <div class="kv"><span>当前版本</span><span id="up-cur">—</span></div>
+            <div class="kv"><span>最新正式版</span><span id="up-latest">—</span></div>
+            <div class="kv"><span>机器人支持上限</span><span id="up-bot">—</span></div>
+            <div class="kv"><span>最新版兼容性</span><span id="up-compat">—</span></div>
+            <div class="kv"><span>自动更新</span><span id="up-auto">—</span></div>
+            <div class="kv"><span>上次检查</span><span id="up-checked">—</span></div>
             </div>
             <div id="up-msg" class="note" style="display:none"></div>
-            <div class="row" style="flex-wrap:wrap">
-              <select id="up-ver" style="flex:1;min-width:180px"></select>
-              <button class="btn" id="up-check">🔍 检查更新</button>
-              <button class="btn primary" id="up-run">🚀 更新到所选</button>
+            <div class="row">
+              <select id="up-ver" aria-label="选择版本"></select>
+              <button class="btn" id="up-check">检查更新</button>
+              <button class="btn primary" id="up-run" disabled>安装所选版本</button>
             </div>
-            <div class="dim" id="up-last" style="font-size:11.5px"></div>
+            <div class="dim" id="up-last"></div>
             <div class="note" id="up-note" style="display:none"></div>
-            <div class="dim" style="font-size:11.5px">
-              自动更新只会在 bot 能连上目标版本时升级（mineflayer 原生支持，或服务端装了 ViaFabric+ViaBackwards 协议桥）。
-              更新流程：暂停 bot → 存盘停服 → 备份当前存档 → 同步 Via 模组（如有）→ 按原配置重建容器（改 VERSION）→ 等待就绪；失败自动回滚容器与存档。
-            </div>
+            <div class="dim">安装会短暂停服。系统会检查在线玩家、备份世界和模组，并在更新后验证连接。</div>
+            <div><button class="quiet" id="auto-link"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h4m4 0h10M3 12h10m4 0h4M3 18h5m4 0h9M7 4h4v4H7zm6 6h4v4h-4zm-5 6h4v4H8z"/></svg>设置自动更新</button></div>
           </div>
-        </div>
-
-        <div class="card">
-          <h3>AI 角色进程 <span class="pill" id="bot-badge">—</span></h3>
-          <div class="body" style="display:flex;flex-direction:column;gap:11px">
-            <div class="grid2">
-              <div class="kv"><span class="k">进程状态</span><span class="v" id="bot-status">—</span></div>
-              <div class="kv"><span class="k">PID</span><span class="v" id="bot-pid">—</span></div>
-              <div class="kv"><span class="k">已运行</span><span class="v" id="bot-uptime">—</span></div>
-              <div class="kv"><span class="k">重启次数</span><span class="v" id="bot-restarts">—</span></div>
-            </div>
+        </section>
+        <section data-section="players" hidden>
+          <h2>管理员权限 <span class="pill" id="pl-badge">—</span>
+            <button class="quiet push" id="pl-refresh"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 5v5h-5M4 19v-5h5m11-4a8.2 8.2 0 0 0-15-2m-1 6a8.2 8.2 0 0 0 15 2"/></svg>刷新</button>
+          </h2>
+          <div class="body">
             <div class="row">
-              <button class="btn" id="bot-start">▶ 启动 bot</button>
-              <button class="btn" id="bot-restart">♻️ 重启 bot</button>
-              <button class="btn danger" id="bot-stop">⏹ 停止 bot</button>
+              <input type="text" id="pl-name" placeholder="玩家名，区分大小写" aria-label="玩家名" autocomplete="off">
+              <button class="btn primary" id="pl-op">设为管理员</button>
             </div>
-            <div class="dim" style="font-size:11.5px">
-              重启 bot = 结束当前进程再拉一个新的（会重新连服务器、重新载入 <code>config.json</code>）。
-              崩溃会自动重启，最多连续 5 次。
-            </div>
+            <div class="note">管理员拥有 4 级 OP 权限，可以执行全部服务器指令。授权立即生效。</div>
+            <h3>在线玩家</h3>
+            <div class="chips" id="pl-online">—</div>
+            <h3>当前管理员</h3>
+            <div id="pl-list">加载中…</div>
           </div>
-        </div>
-
-        <div class="card">
-          <h3>🔭 服务器视距</h3>
-          <div class="body" style="display:flex;flex-direction:column;gap:10px">
-            <div class="field">
-              <span class="lbl">视距 view-distance <small>3~32，玩家能看到的区块范围</small></span>
+        </section>
+        <section data-section="view" hidden>
+          <h2>服务器视距</h2>
+          <div class="body">
+            <label class="field"><span class="lbl">视距<small>玩家能看到的区块范围，3–32</small></span>
               <input type="number" id="sv-view" min="3" max="32" step="1" value="14">
-            </div>
-            <div class="field">
-              <span class="lbl">模拟距离 simulation-distance <small>3~32，刷怪/实体 tick 范围</small></span>
+            </label>
+            <label class="field"><span class="lbl">模拟距离<small>生物和实体的活动范围，3–32</small></span>
               <input type="number" id="sv-sim" min="3" max="32" step="1" value="10">
-            </div>
-            <div class="note acc">
-              修改保存后会自动保存并重启服务器（先存盘再停），玩家掉线约 30~90 秒。视距越大，服务器内存、带宽、CPU 压力越高；
-              玩家客户端的渲染距离也要设置到不小于 view-distance 才能看到更远。
-            </div>
-            <div class="row" style="justify-content:space-between">
-              <span class="dim" id="sv-status" style="font-size:11.5px"></span>
-              <div class="row">
-                <button class="btn sm" id="sv-refresh">↺ 读取当前值</button>
-                <button class="btn primary" id="sv-save">保存并重启</button>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <div class="card">
-          <h3>玩家权限（OP） <span class="pill" id="pl-badge">—</span></h3>
-          <div class="body" style="display:flex;flex-direction:column;gap:10px">
+            </label>
+            <div class="note">提高视距会增加 CPU、内存和带宽占用。保存后服务器会重启，玩家将离线约 30–90 秒。</div>
+            <span class="dim" id="sv-status"></span>
             <div class="row">
-              <input type="text" id="pl-name" placeholder="玩家名（区分大小写，如 xiao_ple）" autocomplete="off">
-              <button class="btn primary" id="pl-op">🛡 赋予管理员</button>
-            </div>
-            <div class="dim" style="font-size:11.5px">
-              管理员权限等级 4（可执行 /op、/give、/tp 等全部指令），立即生效并写入 ops.json；离线模式下名字必须和进服时完全一致。
-            </div>
-            <div><div class="dim" style="margin-bottom:4px">当前管理员</div><div id="pl-list"><div class="dim" style="padding:4px">加载中…</div></div></div>
-            <div><div class="dim" style="margin-bottom:4px">在线玩家（点一下填入）</div><div class="chips" id="pl-online"><span class="dim">—</span></div></div>
-            <div class="row" style="justify-content:flex-end"><button class="btn sm" id="pl-refresh">↺ 刷新</button></div>
-          </div>
-        </div>
-
-        <div class="card">
-          <h3>飞牛 NAS 桌面图标</h3>
-          <div class="body" style="display:flex;flex-direction:column;gap:9px">
-            <div class="row" style="flex-wrap:wrap">
-              <a class="btn primary" href="/mc-ai.fpk" download>⬇️ mc-ai.fpk</a>
-              <a class="btn" href="/gpt-sovits.fpk" download>⬇️ gpt-sovits.fpk</a>
-              <a class="btn" href="/jizhangben.fpk" download>⬇️ jizhangben.fpk</a>
-            </div>
-            <div class="dim" style="font-size:11.5px">
-              装上之后飞牛桌面会出现「MC-AI 控制台」图标，点开就是现在这个页面。<br>
-              步骤：下载上面的 <code>mc-ai.fpk</code> →
-              飞牛 <b>应用中心 → 左下角「手动安装」→「从电脑上传」</b> →
-              选这个文件 → 弹出「未经验证的应用」安全提示时<b>直接同意</b>。
+              <button class="btn" id="sv-refresh">读取当前值</button>
+              <button class="btn primary" id="sv-save" disabled>保存并重启</button>
             </div>
           </div>
-        </div>
-
-        <div class="card">
-          <h3>控制面板本身</h3>
-          <div class="body" style="display:flex;flex-direction:column;gap:8px">
-            <div class="dim" style="font-size:11.5px">
-              面板是**独立进程**，只负责托管这个网页和管理 bot / 服务器，
-              所以「停止 bot」之后网页依然活着，可以再点「启动 bot」把它拉回来。
-            </div>
-            <div class="dim" style="font-size:11.5px">
-              要停面板本身（网页会一起关掉）请在命令行执行 <code>./bg-stop.sh</code>，
-              重新打开用 <code>./bg-start.sh</code>。
+        </section>
+        <section data-section="apps" hidden>
+          <h2>飞牛 NAS 应用包</h2>
+          <div class="body">
+            <div class="dim">下载后在飞牛应用中心选择「手动安装」，上传对应的 .fpk 文件。</div>
+            <div class="row">
+              <a class="btn primary" href="/mc-ai.fpk" download>mc-ai.fpk</a>
+              <a class="btn" href="/gpt-sovits.fpk" download>gpt-sovits.fpk</a>
+              <a class="btn" href="/jizhangben.fpk" download>jizhangben.fpk</a>
             </div>
           </div>
-        </div>
+        </section>
       </div>
-
-      <!-- 设置 -->
-      <div class="panel" id="tab-settings">
-        <div class="card">
-          <h3>高级设置 <span class="dim">改完点保存</span></h3>
-          <div class="body" style="display:flex;flex-direction:column;gap:11px">
-            <div id="settings"></div>
-            <div class="row" style="position:sticky;bottom:0;background:var(--bg2);padding-top:4px">
-              <button class="btn primary" id="btn-save">💾 保存设置</button>
-              <button class="btn" id="btn-reload">↺ 重新载入</button>
-              <span class="dim" id="save-status"></span>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <!-- 日志 -->
-      <div class="panel" id="tab-log">
-        <div class="card" style="display:flex;flex-direction:column">
-          <h3>运行日志 <span class="dim" id="log-hint">最多保留 800 行</span></h3>
-          <div id="log" style="flex:1"></div>
+    </div>
+    <div class="panel" id="tab-settings">
+      <div class="sheet">
+        <div id="settings"></div>
+        <div class="row savebar">
+          <button class="btn primary" id="btn-save">保存设置</button>
+          <button class="btn" id="btn-reload">重新载入</button>
+          <span class="dim" role="status" id="save-status"></span>
         </div>
       </div>
     </div>
-  </main>
-</div>
-<div id="toasts"></div>
 
+    <div class="panel" id="tab-log">
+      <div class="row logbar">
+        <label class="filter"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3a7 7 0 1 0 .1 0M15 15l6 6"/></svg><input id="log-search" type="search" placeholder="筛选日志" aria-label="筛选日志"></label>
+        <span class="dim" id="log-hint"></span>
+        <label class="chk push"><input type="checkbox" id="follow" checked>跟随</label>
+        <button class="quiet" id="clear-log"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M9 3h6M6 6l1 15h10l1-15m-8 4v7m4-7v7"/></svg>清空</button>
+      </div>
+      <div id="log" tabindex="0" aria-label="运行日志"></div>
+    </div>
+  </main>
+
+  <aside id="inspector" aria-label="角色状态">
+    <div class="actor">
+      <svg class="avatar" viewBox="0 0 24 24" shape-rendering="crispEdges" aria-hidden="true">
+        <rect width="24" height="24" fill="#daeae2"/>
+        <path fill="#3a6956" d="M11 3h2v4h-2zM2 11h20v5H2z"/>
+        <path fill="#599479" d="M4 7h16v12H4z"/>
+        <path fill="#86c697" d="M4 7h15v10H4z"/>
+        <path fill="#23423b" d="M6 10h12v6H6z"/>
+        <path fill="#f1ffda" d="M8 11h2v3H8zm6 0h2v3h-2z"/>
+        <path fill="#eda741" d="M10 2h4v3h-4z"/>
+      </svg>
+      <div><strong id="p-name">—</strong><span id="bot-online" class="signal">读取中</span></div>
+      <button class="icon-btn push" id="btn-reconnect" aria-label="重连服务器" title="重连服务器"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 5v5h-5M4 19v-5h5m11-4a8.2 8.2 0 0 0-15-2m-1 6a8.2 8.2 0 0 0 15 2"/></svg></button>
+      <button class="icon-btn dismiss" aria-label="关闭角色状态"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M6 18 18 6"/></svg></button>
+    </div>
+    <div class="vitals">
+      <div><span>生命</span><span class="bar hp"><i id="hp"></i></span><span id="hp-t">—</span></div>
+      <div><span>饱食</span><span class="bar food"><i id="fd"></i></span><span id="fd-t">—</span></div>
+      <div id="oxygen" hidden><span>氧气</span><span class="bar air"><i id="air"></i></span><span id="air-t">—</span></div>
+    </div>
+    <div class="facts">
+      <div class="kv"><span>坐标</span><span id="p-pos">—</span></div>
+            <div class="kv"><span>维度</span><span id="s-dim">—</span></div>
+            <div class="kv"><span>模式</span><span id="s-mode">—</span></div>
+            <div class="kv"><span>时间</span><span id="s-time">—</span></div>
+            <div class="kv"><span>天气</span><span id="s-weather">—</span></div>
+            <div class="kv"><span>脚下</span><span id="s-below">—</span></div>
+            <div class="kv"><span>手持</span><span id="s-held">—</span></div>
+    </div>
+    <div class="inspect-group">
+      <h3><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 21V10a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v11zM9 4V2h6v2M7 21v-8h10v8M10 9h4"/></svg>背包<span class="dim push" id="inv-count"></span></h3>
+      <div class="chips" id="inv">—</div>
+    </div>
+    <div class="inspect-group">
+      <h3><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22C10 19 4 14 4 9a8 8 0 1 1 16 0c0 5-6 10-8 13zM12 6a3 3 0 1 1-.1 0"/></svg>附近</h3>
+      <div class="around">
+        <div>玩家<div class="chips" id="e-players">—</div></div>
+        <div>敌对生物<div class="chips" id="e-hostile">—</div></div>
+        <div>被动生物<div class="chips" id="e-passive">—</div></div>
+        <div>掉落物<div class="chips" id="e-drops">—</div></div>
+      </div>
+    </div>
+    <div class="kv usage"><span>模型用量</span><span id="p-llm">—</span></div>
+  </aside>
+</div>
+<div id="toasts" role="status"></div>
 <script>
 /* ============================ 工具 ============================ */
 const $ = (s) => document.querySelector(s);
@@ -586,23 +688,44 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':
 const MASK = '••••••••';
 
 function toast(text, level = 'info') {
+  if (level === 'error') level = 'err';
   const t = el('div', 'toast ' + level, esc(text));
   $('#toasts').appendChild(t);
+  while ($('#toasts').childElementCount > 3) $('#toasts').firstElementChild.remove();
   setTimeout(() => { t.style.opacity = '0'; t.style.transition = 'opacity .3s'; setTimeout(() => t.remove(), 320); }, level === 'err' ? 7000 : 4000);
 }
 
 /* ============================ WebSocket ============================ */
 const params = new URLSearchParams(location.search);
-const TOKEN = params.get('token') || '';
+let signingOut = false;
+$('#logout').addEventListener('click', async () => {
+  signingOut = true;
+  try {
+    const r = await fetch('/auth/logout', {method:'POST'});
+    if (!r.ok) throw Error('退出失败');
+    location.replace('/login');
+  } catch { signingOut = false; toast('退出失败，请检查连接', 'err'); }
+});
+function reportVisibility() {
+  if (ws?.readyState === 1) ws.send(JSON.stringify({type:'visibility', visible:!document.hidden}));
+}
+document.addEventListener('visibilitychange', reportVisibility);
+window.addEventListener('pageshow', e => { if (e.persisted) location.reload(); });
 let ws = null, wsRetry = 500, state = {}, cfg = {}, skills = [];
 
 function connect() {
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-  ws = new WebSocket(`${proto}://${location.host}/ws${TOKEN ? '?token=' + encodeURIComponent(TOKEN) : ''}`);
+  ws = new WebSocket(`${proto}://${location.host}/ws`);
 
-  ws.onopen = () => { wsRetry = 500; setConn(true); };
-  ws.onclose = () => {
+  ws.onopen = () => { wsRetry = 500; setConn(true); reportVisibility(); };
+  ws.onclose = async (e) => {
+    if (signingOut) return;
+    if (e.code === 4001) return location.replace('/login?expired');
     setConn(false);
+    try {
+      const check = await fetch('/auth/session', {cache:'no-store'});
+      if (check.status === 401) return location.replace('/login?expired');
+    } catch {}
     setTimeout(connect, wsRetry);
     wsRetry = Math.min(wsRetry * 1.7, 8000);
   };
@@ -611,7 +734,7 @@ function connect() {
     let m; try { m = JSON.parse(ev.data); } catch { return; }
     switch (m.type) {
       case 'hello':    skills = m.skills || []; cfg = m.config || {}; state = m.state || {};
-                       renderAll(); renderSkills(); renderSettings(); break;
+                       renderState(); renderSkills(); renderSettings(); break;
       case 'state':    state = m.state || {}; renderState(); break;
       case 'config':   cfg = m.config || {}; renderSettings(); break;
       case 'log':      addLog(m.line); break;
@@ -620,78 +743,99 @@ function connect() {
     }
   };
 }
-const send = (o) => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); else toast('控制台还没连上', 'warn'); };
-
-function setConn(on) {
-  const c = $('#conn');
-  c.className = 'pill ' + (on ? 'ok' : 'err');
-  c.innerHTML = `<i class="dot ${on ? 'on' : 'off'}"></i><span>${on ? '控制台已连接' : '连接断开，重连中…'}</span>`;
+function send(message) {
+  if (ws?.readyState !== WebSocket.OPEN) {
+    toast('连接已断开，请稍后重试', 'warn');
+    return false;
+  }
+  ws.send(JSON.stringify(message));
+  return true;
 }
 
-/* ============================ 渲染：状态 ============================ */
-function pct(v, max) { return Math.max(0, Math.min(100, ((v ?? 0) / max) * 100)) + '%'; }
+function signal(id, label, tone) {
+  const node = $('#' + id);
+  node.className = 'signal ' + (tone || '');
+  node.textContent = label;
+}
 
-function renderAll() { renderState(); }
+function setConn(on) {
+  signal('conn', on ? '面板已连接' : '正在重连', on ? 'ok' : 'err');
+  if (!on) {
+    signal('srv-glance','状态未知');
+    signal('bot-online','状态未知');
+    $('#online-count').textContent = '—';
+    $('#p-task').textContent = '等待连接';
+    $('#btn-stop').disabled = true;
+  }
+}
+
+/* Live character snapshot */
+const DIMENSIONS = {overworld:'主世界', the_nether:'下界', the_end:'末地'};
+const MODES = {survival:'生存', creative:'创造', spectator:'旁观', adventure:'冒险'};
+function meter(bar, value) {
+  const valid = Number.isFinite(value);
+  $('#' + bar).style.width = (valid ? Math.min(100, Math.max(0, value * 5)) : 0) + '%';
+  $('#' + bar + '-t').textContent = valid ? `${+value.toFixed(1)} / 20` : '—';
+}
 
 function renderState() {
   renderSystem();
   const s = state.bot || {};
   const on = !!s.online;
-
-  $('#p-name').textContent = '角色 ' + (s.username || cfg?.bot?.username || '—');
-  $('#p-name').className = 'pill ' + (on ? 'ok' : 'err');
-
-  $('#p-pos').textContent = on
-    ? `坐标 ${s.position.x} ${s.position.y} ${s.position.z}` : '坐标 —';
-
+  $('#p-name').textContent = s.username || cfg?.bot?.username || '机器人';
+  signal('bot-online', on ? '在线' : '离线', on ? 'ok' : '');
+  const p = s.position;
+  $('#p-pos').textContent = on && p ? `X ${p.x}   Y ${p.y}   Z ${p.z}` : '—';
   const llm = state.llm || {};
-  $('#p-llm').textContent = `LLM ${llm.calls || 0} 次 · ${fmtNum((llm.promptTokens||0)+(llm.completionTokens||0))} tok`;
+  $('#p-llm').textContent = `${llm.calls || 0} 次 · ${fmtNum((llm.promptTokens||0)+(llm.completionTokens||0))} tokens`;
   $('#p-llm').title = `输入 ${llm.promptTokens||0} / 输出 ${llm.completionTokens||0} tokens\n${llm.model||''}`;
 
-  const t = state.task;
-  const tb = $('#p-task');
-  if (t) { tb.textContent = `执行中 ${t.step}/${t.maxSteps}：${cut(t.command, 26)}`; tb.className = 'pill acc'; }
-  else if (state.busy) { tb.textContent = '思考中…'; tb.className = 'pill acc'; }
-  else { tb.textContent = state.queue ? `空闲（队列 ${state.queue}）` : '空闲'; tb.className = 'pill'; }
+  const task = state.task;
+  const running = !!(task || state.busy);
+  const label = $('#p-task');
+  label.classList.toggle('busy', running);
+  const steps = task?.maxSteps ? `${task.step ?? 0}/${task.maxSteps} · ` : '';
+  const queue = state.queue ? ` · 排队 ${state.queue}` : '';
+  label.textContent = (task ? steps + (task.command || '执行中') :
+    state.busy ? '执行中' : on ? '空闲' : '机器人离线') + queue;
+  label.title = label.textContent;
+  $('#btn-stop').disabled = !running;
+  $('#btn-reconnect').disabled = state.botProcess?.status === 'stopped';
+  meter('hp', on ? s.health : null);
+  meter('fd', on ? s.food : null);
+  $('#oxygen').hidden = !on || !Number.isFinite(s.oxygen) || s.oxygen >= 20;
+  if (!$('#oxygen').hidden) meter('air', s.oxygen);
 
   if (!on) {
-    $('#hp').style.width = $('#fd').style.width = '0%';
-    $('#hp-t').textContent = $('#fd-t').textContent = '—';
-    ['s-dim','s-mode','s-time','s-weather','s-below','s-held'].forEach(id => $('#'+id).textContent = '—');
-    $('#inv').innerHTML = '<span class="dim">—</span>';
+    for (const id of ['s-dim','s-mode','s-time','s-weather','s-below','s-held','inv','e-players','e-hostile','e-passive','e-drops']) {
+      $('#' + id).textContent = '—';
+    }
     $('#inv-count').textContent = '';
-    ['e-players','e-hostile','e-passive','e-drops'].forEach(id => $('#'+id).innerHTML = '<span class="dim">无</span>');
     return;
   }
 
-  $('#hp').style.width = pct(s.health, 20);
-  $('#fd').style.width = pct(s.food, 20);
-  $('#hp-t').textContent = `${s.health ?? '?'} / 20`;
-  $('#fd-t').textContent = `${s.food ?? '?'} / 20`;
-
-  $('#s-dim').textContent = s.dimension || '—';
-  $('#s-mode').textContent = s.gameMode || '—';
-  $('#s-time').textContent = `${s.isNight ? '🌙 夜晚' : '☀️ 白天'} ${s.timeOfDay ?? ''}`;
+  $('#s-dim').textContent = DIMENSIONS[s.dimension] || s.dimension || '—';
+  $('#s-mode').textContent = MODES[s.gameMode] || s.gameMode || '—';
+  const minutes = Math.floor(((s.timeOfDay + 6000) % 24000) * 60 / 1000);
+  const pad = n => String(n).padStart(2, '0');
+  const time = Number.isFinite(minutes) ? ` ${pad(Math.floor(minutes/60))}:${pad(minutes%60)}` : '';
+  $('#s-time').textContent = (s.isNight ? '夜晚' : '白天') + time;
+  $('#s-time').title = s.timeOfDay == null ? '' : s.timeOfDay + ' ticks';
   $('#s-weather').textContent = s.weather || '—';
   $('#s-below').textContent = s.standingOn || '—';
   $('#s-held').textContent = s.held ? `${s.held.name} ×${s.held.count}` : '空手';
 
   const inv = s.inventory || [];
-  $('#inv-count').textContent = `${s.inventorySlots || 0} 格 / ${inv.length} 种`;
+  $('#inv-count').textContent = `${s.inventorySlots || 0} 格 · ${inv.length} 种`;
   $('#inv').innerHTML = inv.length
-    ? inv.map(i => `<span class="chip">${esc(i.name)} <b>×${i.count}</b></span>`).join('')
-    : '<span class="dim">空</span>';
-
-  $('#e-players').innerHTML = chips((s.players||[]).map(p => ({ n: p.name, d: p.distance })), '');
-  $('#e-hostile').innerHTML = chips((s.hostile||[]).map(p => ({ n: p.name, d: p.distance })), 'hostile');
-  $('#e-passive').innerHTML = chips((s.passive||[]).map(p => ({ n: p.name, d: p.distance })), '');
-  $('#e-drops').innerHTML   = chips((s.drops||[]).map(p => ({ n: p.name, d: p.distance })), 'drop');
-}
-
-function chips(list, cls) {
-  if (!list.length) return '<span class="dim">无</span>';
-  return list.slice(0, 14).map(x =>
-    `<span class="chip ${cls}">${esc(x.n)} <b>${x.d}m</b></span>`).join('');
+    ? inv.map(i => `<span class="chip">${esc(i.name)} <b>×${esc(i.count)}</b></span>`).join('')
+    : '<span class="dim">背包为空</span>';
+  for (const key of ['players','hostile','passive','drops']) {
+    const cls = key === 'hostile' ? 'hostile' : key === 'drops' ? 'drop' : '';
+    $('#e-' + key).innerHTML = (s[key] || []).slice(0, 14).map(item =>
+      `<span class="chip ${cls}">${esc(item.name)} <b>${esc(item.distance)} m</b></span>`
+    ).join('') || '<span class="dim">无</span>';
+  }
 }
 const cut = (s, n) => (s || '').length > n ? s.slice(0, n) + '…' : (s || '');
 const fmtNum = (n) => n >= 1000 ? (n / 1000).toFixed(1) + 'k' : String(n);
@@ -730,12 +874,17 @@ function renderSystem() {
   const srv = state.server || {};
   setBadge('srv-badge', SRV_STATUS_TEXT[srv.status] || ['未知', 'warn']);
   $('#srv-container').textContent = srv.container || '—';
-  $('#srv-status').textContent = srv.exists === false ? '容器不存在' : (srv.status || '—');
-  $('#srv-health').textContent = srv.health || (srv.running ? '无' : '—');
+  $('#srv-badge').title = srv.status || '';
+  const health = {healthy:'正常', unhealthy:'异常', starting:'检查中'};
+  $('#srv-health').textContent = health[srv.health] || srv.health || (srv.running ? '未配置' : '—');
+  $('#srv-health').title = srv.health || '';
   $('#srv-uptime').textContent = srv.running ? fmtDur(srv.uptimeMs) : '—';
-  $('#srv-exit').textContent = srv.running ? '—' : (srv.exitCode ?? '—');
+  $('#srv-exit').textContent = srv.running ? '' : (srv.exitCode ?? '');
   const p = srv.players;
-  $('#srv-players').textContent = p ? `${p.online} / ${p.max}${p.names.length ? '：' + p.names.join(', ') : ''}` : (srv.running ? '查询中…' : '—');
+  const [label,tone] = SRV_STATUS_TEXT[srv.status] || ['状态未知','warn'];
+  signal('srv-glance', (label.startsWith('容器') ? '' : '服务器') + label, tone);
+  $('#online-count').textContent = srv.running && p ? `${p.online} / ${p.max}` : '—';
+  $('#srv-players').textContent = p ? `${p.online} / ${p.max}${p.names?.length ? '：' + p.names.join(', ') : ''}` : (srv.running ? '查询中…' : '—');
 
   const run = !!srv.running;
   $('#srv-start').disabled = run;
@@ -745,7 +894,7 @@ function renderSystem() {
   // --- bot 进程 ---
   const bp = state.botProcess || {};
   setBadge('bot-badge', BOT_STATUS_TEXT[bp.status] || ['未知', 'warn']);
-  $('#bot-status').textContent = BOT_STATUS_TEXT[bp.status]?.[0] || bp.status || '—';
+  $('#bot-name').textContent = state.bot?.username || cfg?.bot?.username || '—';
   $('#bot-pid').textContent = bp.pid || '—';
   $('#bot-uptime').textContent = fmtDur(bp.uptimeMs);
   $('#bot-restarts').textContent = bp.restarts ?? 0;
@@ -758,62 +907,119 @@ function renderSystem() {
 
 function sysAction(type, confirmText) {
   if (confirmText && !confirm(confirmText)) return;
-  send({ type });
+  if (!send({ type })) return;
   toast('已下发指令，进展请看日志', 'info');
 }
 
 $('#srv-start').addEventListener('click', () => sysAction('serverStart'));
 $('#srv-restart').addEventListener('click', () => sysAction('serverRestart',
-  '重启 Minecraft 服务器？\n\n会先优雅关闭（保存存档）再启动，期间所有玩家会掉线，大约需要 30~90 秒。'));
+  '重启 Minecraft 服务器？\n\n会先存盘再重启。所有玩家将离线约 30–90 秒。'));
 $('#srv-stop').addEventListener('click', () => sysAction('serverStop',
-  '关闭 Minecraft 服务器？\n\n会先保存存档再关服，所有玩家会掉线。之后 bot 会暂停重连，需要你手动再点「启动服务器」。'));
+  '关闭 Minecraft 服务器？\n\n会先存盘再关服，所有玩家将离线。重新开服需要手动启动服务器。'));
 $('#bot-start').addEventListener('click', () => sysAction('botStart'));
 $('#bot-restart').addEventListener('click', () => sysAction('botRestart',
-  '重启 AI 角色进程？\n\n正在进行的任务会被打断，bot 会重新连服务器。'));
+  '重启 机器人进程？\n\n正在进行的任务会被打断，bot 会重新连服务器。'));
 $('#bot-stop').addEventListener('click', () => sysAction('botStop',
-  '停止 AI 角色进程？\n\n网页不会断（面板是独立进程），之后可以再点「启动 bot」把它拉回来。'));
+  '停止机器人进程？\n\n任务将中断，管理页仍可使用。'));
 
 /* ============================ 渲染：聊天 ============================ */
 function addChat(m) {
   const log = $('#chatlog');
   const near = log.scrollHeight - log.scrollTop - log.clientHeight < 90;
-  const d = el('div', 'msg ' + (m.self ? 'bot' : 'me'));
-  d.innerHTML = `<span class="who">${esc(m.self ? 'AIMI（AI）' : m.username)}</span>${esc(m.message)}`;
+  const kind = m.mine ? 'mine' : m.self ? 'bot' : 'player';
+  const d = el('div', 'msg ' + kind);
+  const who = m.mine ? '我' : m.username || (m.self ? $('#p-name').textContent : '玩家');
+  const when = new Date().toLocaleTimeString('zh-CN', { hour12:false });
+  d.innerHTML = `<span aria-hidden="true" class="initial">${esc(Array.from(who)[0])}</span>
+    <div class="who">${esc(who)}<time>${when}</time></div><p>${esc(m.message)}</p>`;
+  $('#empty').hidden = true;
+  $('#clear-chat').disabled = false;
   log.appendChild(d);
-  while (log.children.length > 300) log.removeChild(log.firstChild);
+  while (log.children.length > 300) log.firstChild.remove();
   if (near) log.scrollTop = log.scrollHeight;
 }
+$('#clear-chat').addEventListener('click', () => {
+  $('#chatlog').replaceChildren();
+  $('#clear-chat').disabled = true;
+  $('#empty').hidden = false;
+});
 
 /* ============================ 渲染：日志 ============================ */
 const LOG_CLASS = [
   [/💬/, 'l-chat'], [/🤖|📥|✅/, 'l-task'], [/↳/, 'l-step'],
   [/⚠️|👢|⏹|⏰/, 'l-warn'], [/❌|错误|失败/, 'l-err'], [/🖥|🔌|💀|🍖|⚔️/, '']
 ];
+let logQuery = '';
+function showLogs() {
+  const box = $('#log');
+  const total = box.childElementCount;
+  const shown = logQuery ? box.querySelectorAll('div:not([hidden])').length : total;
+  $('#log-hint').textContent = logQuery ? `匹配 ${shown} / ${total} 行` : `${total} / 800 行`;
+  if ($('#follow').checked && $('#tab-log').classList.contains('active')) box.scrollTop = box.scrollHeight;
+}
 function addLog(line) {
   const box = $('#log');
-  const near = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
-  let cls = '';
-  for (const [re, c] of LOG_CLASS) if (re.test(line)) { cls = c; break; }
+  const cls = LOG_CLASS.find(([re]) => re.test(line))?.[1] || '';
   const d = el('div', cls);
   const m = line.match(/^(\[[\d:]{8}\])\s?(.*)$/s);
-  d.innerHTML = m
-    ? `<span class="l-time">${esc(m[1])}</span> ${esc(m[2])}`
-    : esc(line);
+  d.innerHTML = m ? `<span class="l-time">${esc(m[1])}</span> ${esc(m[2])}` : esc(line);
+  d.hidden = !!logQuery && !line.toLowerCase().includes(logQuery);
   box.appendChild(d);
-  while (box.children.length > 800) box.removeChild(box.firstChild);
-  if (near) box.scrollTop = box.scrollHeight;
+  while (box.childElementCount > 800) box.firstElementChild.remove();
+  if ($('#tab-log').classList.contains('active')) showLogs();
 }
+$('#log-search').addEventListener('input', e => {
+  logQuery = e.target.value.trim().toLowerCase();
+  for (const row of $('#log').children) row.hidden = !row.textContent.toLowerCase().includes(logQuery);
+  showLogs();
+});
+$('#clear-log').addEventListener('click', () => {
+  $('#log').replaceChildren();
+  showLogs();
+});
+$('#follow').addEventListener('change', showLogs);
+$('#log').addEventListener('scroll', () => {
+  const box = $('#log');
+  if (box.clientHeight && box.scrollHeight - box.scrollTop - box.clientHeight > 60) $('#follow').checked = false;
+});
 
 /* ============================ 渲染：技能 ============================ */
 function renderSkills() {
   const sel = $('#sk-select');
+  const last = sel.value;
   sel.innerHTML = skills.map(s => `<option value="${esc(s.name)}">${esc(s.name)} — ${esc(cut(s.desc, 30))}</option>`).join('');
-  $('#sk-all').innerHTML = skills.map(s =>
-    `<span class="chip" title="${esc(s.desc)}">${esc(s.name)}</span>`).join('');
+  if (skills.some(s => s.name === last)) sel.value = last;
+  $('#sk-run').disabled = !sel.value;
+  renderSkillList();
   renderSkillArgs();
 }
 
+function renderSkillList() {
+  const query = $('#skill-search').value.toLowerCase().trim();
+  const matches = skills.filter(s => (s.name + ' ' + s.desc).toLowerCase().includes(query));
+  $('#skill-count').textContent = matches.length + ' 项';
+  $('#sk-all').innerHTML = matches.map(s =>
+    `<button data-name="${esc(s.name)}" title="${esc(s.desc)}"><b>${esc(s.name)}</b><small>${esc(s.desc)}</small></button>`
+  ).join('') || '<span class="dim">没有匹配的技能</span>';
+  markSkill();
+}
+function markSkill() {
+  for (const btn of $('#sk-all').children) {
+    if (btn.dataset.name) btn.setAttribute('aria-pressed', String(btn.dataset.name === $('#sk-select').value));
+  }
+}
+$('#skill-search').addEventListener('input', renderSkillList);
+$('#sk-all').addEventListener('click', e => {
+  const btn = e.target.closest('button[data-name]');
+  if (!btn) return;
+  $('#sk-select').value = btn.dataset.name;
+  renderSkillArgs();
+  $('#tab-skills').scrollTop = 0;
+  ($('#sk-args input') || $('#sk-select')).focus({preventScroll:true});
+});
+
 function renderSkillArgs() {
+  markSkill();
   const s = skills.find(x => x.name === $('#sk-select').value);
   $('#sk-args').innerHTML = '';
   $('#sk-desc').textContent = s ? s.desc : '';
@@ -828,7 +1034,8 @@ function renderSkillArgs() {
     const isNum = /数字|毫秒|数量|半径|距离/.test(a.hint);
     const inp = el('input');
     inp.type = isNum ? 'number' : 'text';
-    inp.placeholder = a.hint;
+    inp.setAttribute('aria-label', a.key);
+    inp.placeholder = isNum ? '输入数值' : '输入' + a.key;
     inp.dataset.arg = a.key;
     inp.dataset.num = isNum ? '1' : '';
     f.appendChild(inp);
@@ -846,59 +1053,60 @@ $('#sk-run').addEventListener('click', () => {
     if (v === '') return;
     args[i.dataset.arg] = i.dataset.num ? Number(v) : v;
   });
-  send({ type: 'skill', name, args });
+  if (!name || !send({ type: 'skill', name, args })) return;
   $('#sk-status').textContent = '执行中…';
   setTimeout(() => { $('#sk-status').textContent = ''; }, 8000);
 });
 
 /* ============================ 渲染：设置 ============================ */
 const SETTINGS = [
-  { g:'🤖 模型 (LLM)', open:true, f:[
-    { p:'llm.model', l:'模型', t:'model', h:'自动检测接口可用模型；也可直接输入模型 id' },
+  { g:'模型 (LLM)', open:true, f:[
+    { p:'llm.model', l:'模型', t:'model', h:'选择检测到的模型或输入模型 ID' },
     { p:'llm.baseUrl', l:'API 地址', t:'text', h:'OpenAI 兼容接口' },
-    { p:'llm.apiKey', l:'API Key', t:'password', h:'留空 = 继续用凭证文件里的 key' },
+    { p:'llm.apiKey', l:'API Key', t:'password', h:'留空使用凭证文件中的密钥' },
     { p:'llm.temperature', l:'温度', t:'number', step:0.1, min:0, max:2, h:'越低越稳定，游戏里建议 0.2–0.5' },
     { p:'llm.maxTokens', l:'最大输出 tokens', t:'number', min:100 },
     { p:'llm.timeoutMs', l:'单次超时 (ms)', t:'number', min:5000 },
-    { p:'llm.reasoningEffort', l:'推理强度', t:'select', o:['','low','high','max'], h:'留空用服务端默认；选 low 更快' },
+    { p:'llm.reasoningEffort', l:'推理强度', t:'select', o:['','low','high','max'], h:'留空使用服务端默认值' },
   ]},
-  { g:'🧠 决策循环', f:[
+  { g:'决策循环', f:[
     { p:'agent.maxSteps', l:'单任务最大步数', t:'number', min:1, h:'一个指令最多让模型决策几次' },
-    { p:'agent.maxHistoryMessages', l:'上下文保留条数', t:'number', min:4, h:'越大越记得住，但更费 token' },
+    { p:'agent.maxHistoryMessages', l:'上下文保留条数', t:'number', min:4, h:'增加条数会提高 token 消耗' },
     { p:'agent.stepDelayMs', l:'每步间隔 (ms)', t:'number', min:0, h:'调大可降低请求频率' },
   ]},
-  { g:'❤️ 自动行为', f:[
-    { p:'behavior.autoEat', l:'饿了自动进食', t:'bool' },
+  { g:'自动行为', f:[
+    { p:'behavior.autoEat', l:'自动进食', t:'bool' },
     { p:'behavior.autoEatThreshold', l:'进食阈值 (饥饿值)', t:'number', min:0, max:20, h:'低于这个值就自动吃' },
     { p:'behavior.autoDefend', l:'低血自动反击', t:'bool' },
     { p:'behavior.autoPickupDrops', l:'自动捡掉落物', t:'bool' },
   ]},
-  { g:'🎮 角色与控制', f:[
+  { g:'角色与控制', f:[
     { p:'bot.username', l:'角色名', t:'text', rec:true },
-    { p:'bot.owners', l:'指令白名单', t:'list', h:'留空=谁都能指挥；多个用逗号分隔，如 xiao_ple,kurumi' },
-    { p:'bot.requireMention', l:'必须 @角色名 才响应', t:'bool', h:'开着可避免它乱插话' },
+    { p:'bot.owners', l:'指令白名单', t:'list', h:'多个名字用逗号分隔。留空时所有人均可下达指令' },
+    { p:'bot.requireMention', l:'必须 @角色名 才响应', t:'bool', h:'仅响应提及角色名的消息' },
     { p:'bot.chatPrefix', l:'指令前缀', t:'text', h:'如 ! ，留空表示不需要' },
-    { p:'bot.allowServerCommands', l:'允许执行 / 服务器指令', t:'bool', h:'⚠️ 打开后 AI 能执行任意服务器命令' },
+    { p:'bot.allowServerCommands', l:'允许执行 / 服务器指令', t:'bool', h:'打开后 AI 能执行任意服务器命令' },
     { p:'bot.reconnectDelayMs', l:'重连初始延迟 (ms)', t:'number', min:1000 },
   ]},
-  { g:'🌐 服务器连接', f:[
+  { g:'服务器连接', f:[
     { p:'server.host', l:'地址', t:'text', rec:true },
     { p:'server.port', l:'端口', t:'number', rec:true },
     { p:'server.version', l:'协议版本', t:'text', rec:true, h:'服务器 1.21.7 时这里要填 1.21.8（同为协议772）' },
   ]},
-  { g:'👁 感知范围', f:[
+  { g:'感知范围', f:[
     { p:'state.scanRadius', l:'方块扫描半径', t:'number', min:4 },
-    { p:'state.scanBlocks', l:'扫描的方块类型', t:'list', h:'写进给模型的状态里，逗号分隔' },
+    { p:'state.scanBlocks', l:'扫描的方块类型', t:'list', h:'用逗号分隔，结果会传给模型' },
     { p:'state.maxInventoryLines', l:'背包最多显示条数', t:'number', min:4 },
   ]},
-  { g:'🔄 服务端自动更新', f:[
-    { p:'panel.autoUpdate.enabled', l:'启用自动更新', t:'bool', h:'定时检查并自动更新到 bot 能连的正式版（含 Via 桥接）' },
+  { g:'服务端自动更新', f:[
+    { p:'panel.autoUpdate.enabled', l:'定时检查新版本', t:'bool', h:'关闭后仍可手动检查' },
+    { p:'panel.autoUpdate.install', l:'允许自动安装', t:'bool', h:'默认只通知。自动安装需要服务器运行中、没有其他玩家且处于维护时段' },
+    { p:'panel.autoUpdate.startHour', l:'维护开始（小时）', t:'number', min:0, max:23, h:'NAS 本地时间，默认 03:00' },
+    { p:'panel.autoUpdate.endHour', l:'维护结束（小时）', t:'number', min:0, max:23, h:'结束时间不含在内，默认 05:00，支持跨夜' },
     { p:'panel.autoUpdate.intervalHours', l:'检查间隔（小时）', t:'number', min:1, h:'每隔多少小时检查一次 Mojang 正式版' },
-    { p:'panel.autoUpdate.allowIncompatible', l:'允许自动更新到 bot 不支持的版本', t:'bool', h:'⚠️ 打开后 bot 可能连不上，除非服务端有协议桥模组' },
   ]},
-  { g:'🖥 Web 控制台', f:[
+  { g:'Web 控制台', f:[
     { p:'web.port', l:'端口', t:'number', rec:true },
-    { p:'web.token', l:'访问口令', t:'password', rec:true, h:'留空=不校验；改后需用新口令重开页面' },
   ]},
 ];
 
@@ -947,11 +1155,11 @@ function renderSettings() {
         input = el('input');
         input.type = 'text';
         input.value = cur ?? '';
-        input.placeholder = '例如 deepseek-v4.1-flash';
+        input.placeholder = '输入模型 ID';
         input.setAttribute('list', 'mc-model-list');
         input.autocomplete = 'off';
         input.style.flex = '1';
-        const btn = el('button', 'btn sm', '🔍 检测模型');
+        const btn = el('button', 'btn sm', '检测模型');
         btn.type = 'button';
         btn.id = 'btn-detect-models';
         btn.addEventListener('click', () => detectModels({ force: true, fromForm: true }));
@@ -961,7 +1169,7 @@ function renderSettings() {
         dl.id = 'mc-model-list';
         const status = el('div', 'dim');
         status.id = 'model-status';
-        status.style.fontSize = '11px';
+        status.style.fontSize = '12px';
         cell.appendChild(line);
         cell.appendChild(dl);
         cell.appendChild(status);
@@ -977,6 +1185,7 @@ function renderSettings() {
         else input.value = cur ?? '';
         row.appendChild(input);
       }
+      input.setAttribute('aria-label', f.l);
       input.dataset.path = f.p;
       input.dataset.type = f.t;
       inner.appendChild(row);
@@ -984,7 +1193,7 @@ function renderSettings() {
     d.appendChild(inner);
     box.appendChild(d);
   }
-  ensureModelsDetected();
+  if ($('#tab-settings').classList.contains('active')) ensureModelsDetected();
 }
 
 $('#btn-save').addEventListener('click', () => {
@@ -1002,7 +1211,7 @@ $('#btn-save').addEventListener('click', () => {
   });
   modelsState.fetchedAt = 0;
   modelsState.error = null;
-  send({ type: 'setConfig', config: patch });
+  if (!send({ type: 'setConfig', config: patch })) return;
   $('#save-status').textContent = '已提交…';
   setTimeout(() => { $('#save-status').textContent = ''; }, 4000);
 });
@@ -1010,7 +1219,7 @@ $('#btn-save').addEventListener('click', () => {
 $('#btn-reload').addEventListener('click', () => send({ type: 'getConfig' }));
 
 /* ============================ 模组 / 插件 ============================ */
-const apiUrl = (p) => `/api/addons${p}${TOKEN ? (p.includes('?') ? '&' : '?') + 'token=' + encodeURIComponent(TOKEN) : ''}`;
+const apiUrl = (p) => `/api/addons${p}`;
 
 async function apiGet(p) {
   const r = await fetch(apiUrl(p), { headers: { Accept: 'application/json' } });
@@ -1037,11 +1246,12 @@ const fmtTime = (ms) => {
 };
 
 const TYPE_BTN = {
-  PAPER: '换成 Paper（插件 · 客户端不用改）',
-  SPIGOT: '换成 Spigot（插件）',
-  FABRIC: '换成 Fabric（模组 · 客户端要装同样 mod）',
-  NEOFORGE: '换成 NeoForge（模组）',
-  FORGE: '换成 Forge（模组）'
+  VANILLA: '切换到原版',
+  PAPER: '切换到 Paper',
+  SPIGOT: '切换到 Spigot',
+  FABRIC: '切换到 Fabric',
+  NEOFORGE: '切换到 NeoForge',
+  FORGE: '切换到 Forge'
 };
 
 let addonInfo = null;
@@ -1078,13 +1288,7 @@ function renderAddonHeader(d) {
   if (i.exists && !i.canInstall) {
     why.style.display = '';
     why.className = 'note';
-    why.innerHTML =
-      `<b>当前是原版（Vanilla）服务端，本质上不能加载任何 jar。</b><br>` +
-      `插件要放进 <code>plugins/</code>、模组要放进 <code>mods/</code>，而原版根本没有这两个目录，` +
-      `所以先把服务端换成支持 jar 的类型（世界存档在 <code>/data</code>，换类型不会丢）：<br>` +
-      `· <b>Paper</b>：跑插件（权限、经济、保护、小游戏…），协议跟原版完全一致，` +
-      `<b>你和 AI 的客户端都不用改</b>，最省事。<br>` +
-      `· <b>Fabric / NeoForge</b>：跑模组（加方块物品、改玩法），但<b>每个进服的人都要装同一套模组</b>。`;
+    why.textContent = '原版服务端无法加载 .jar。安装插件可切换到 Paper，安装模组可选择 Fabric。部分模组也需要在客户端安装。';
   } else {
     why.style.display = 'none';
   }
@@ -1158,7 +1362,7 @@ async function switchLoader(type) {
   try {
     const r = await apiPost('/switch', { type });
     toast(r.message || '已切换', 'ok');
-    addLog(`[${new Date().toLocaleTimeString('zh-CN', { hour12: false })}] 🧩 ${r.message || '已切换'}`);
+    addLog(`[${new Date().toLocaleTimeString('zh-CN', { hour12: false })}] ${r.message || '已切换'}`);
     setTimeout(() => loadAddons(false), 1500);
   } catch (e) {
     toast('切换失败：' + e.message, 'err');
@@ -1243,7 +1447,7 @@ async function doSearch() {
           : '<div style="width:32px;height:32px;border-radius:6px;background:#0b0e12;flex:0 0 auto"></div>') +
         `<div class="info"><div class="t">${esc(h.title)}</div>` +
         `<div class="d">${esc(cut(h.description, 150))}</div>` +
-        `<div class="meta dim">${esc(h.author)} · ⬇ ${fmtNum(h.downloads)}` +
+        `<div class="meta dim">${esc(h.author)} · 下载 ${fmtNum(h.downloads)}` +
         `${(h.categories || []).length ? ' · ' + esc(h.categories.join('/')) : ''}</div></div>`;
       const b = el('button', 'btn sm primary', '安装');
       b.addEventListener('click', () => installHit(h, b));
@@ -1281,7 +1485,7 @@ $('#ad-restart').addEventListener('click', () => {
 });
 
 /* ============================ 模型自动检测 ============================ */
-const modelApi = (p) => `/api/models${p}${TOKEN ? (p.includes('?') ? '&' : '?') + 'token=' + encodeURIComponent(TOKEN) : ''}`;
+const modelApi = (p) => `/api/models${p}`;
 async function modelPost(body) {
   const r = await fetch(modelApi(''), {
     method: 'POST',
@@ -1324,7 +1528,7 @@ function fillModelDatalist() {
   const inList = !cur || modelsState.list.some((m) => m.id === cur);
   st.textContent =
     `已检测到 ${modelsState.count} 个模型（${modelsState.baseUrl}）` +
-    (!inList ? ` · ⚠️ 当前模型 ${cur} 不在检测结果里，请重新选择` : '');
+    (!inList ? ` · 当前模型 ${cur} 不在检测结果里，请重新选择` : '');
 }
 
 async function detectModels({ force = false, fromForm = false, silent = false } = {}) {
@@ -1368,7 +1572,7 @@ function ensureModelsDetected() {
 }
 
 /* ============================ 服务器视距设置 ============================ */
-const viewApi = (p) => `/api/server/view${p}${TOKEN ? (p.includes('?') ? '&' : '?') + 'token=' + encodeURIComponent(TOKEN) : ''}`;
+const viewApi = (p) => `/api/server/view${p}`;
 async function viewGet() {
   const r = await fetch(viewApi(''), { headers: { Accept: 'application/json' } });
   const j = await r.json().catch(() => ({ ok: false, error: 'HTTP ' + r.status }));
@@ -1390,16 +1594,22 @@ let viewBusy = false;
 
 async function loadViewSettings(showErr = true) {
   if (viewBusy) return;
+  viewBusy = true;
+  $('#sv-save').disabled = $('#sv-refresh').disabled = true;
   try {
     const d = await viewGet();
     $('#sv-view').value = d.viewDistance;
     $('#sv-sim').value = d.simulationDistance;
-    $('#sv-status').textContent = `当前：view-distance=${d.viewDistance} / simulation-distance=${d.simulationDistance}` + (d.containerMemory ? ` · 容器内存上限 ${d.containerMemory}` : '');
+    $('#sv-save').disabled = false;
+    $('#sv-status').textContent = `当前：view-distance=${d.viewDistance} / simulation-distance=${d.simulationDistance}` + (d.containerMemory ? ` · JVM 堆配置 ${d.containerMemory}` : '');
     $('#sv-status').style.color = '';
   } catch (e) {
     if (showErr) toast('读取视距失败：' + e.message, 'err');
     $('#sv-status').textContent = '读取失败：' + e.message;
     $('#sv-status').style.color = 'var(--warn)';
+  } finally {
+    viewBusy = false;
+    $('#sv-refresh').disabled = false;
   }
 }
 
@@ -1424,21 +1634,22 @@ $('#sv-save').addEventListener('click', async () => {
   try {
     const r = await viewPost({ viewDistance: v, simulationDistance: sim });
     toast(r.message || '视距已更新并重启', 'ok');
-    addLog(`[${new Date().toLocaleTimeString('zh-CN', { hour12: false })}] 🔭 ${r.message || `view-distance=${v}, simulation-distance=${sim}`}`);
+    addLog(`[${new Date().toLocaleTimeString('zh-CN', { hour12: false })}] ${r.message || `view-distance=${v}, simulation-distance=${sim}`}`);
+    viewBusy = false;
     await loadViewSettings(false);
   } catch (e) {
+    $('#sv-save').disabled = false;
     toast('保存视距失败：' + e.message, 'err');
     $('#sv-status').style.color = 'var(--warn)';
     $('#sv-status').textContent = '保存失败：' + e.message;
   } finally {
     viewBusy = false;
-    $('#sv-save').disabled = false;
     $('#sv-refresh').disabled = false;
   }
 });
 
 /* ============================ 玩家权限（OP） ============================ */
-const playersApi = (p) => `/api/players${p}${TOKEN ? (p.includes('?') ? '&' : '?') + 'token=' + encodeURIComponent(TOKEN) : ''}`;
+const playersApi = (p) => `/api/players${p}`;
 async function playersGet(p) {
   const r = await fetch(playersApi(p), { headers: { Accept: 'application/json' } });
   const j = await r.json().catch(() => ({ ok: false, error: 'HTTP ' + r.status }));
@@ -1491,7 +1702,7 @@ function renderPlayers(d) {
   }
   const names = d.players?.names || [];
   onBox.innerHTML = names.length
-    ? names.map((n) => `<span class="chip" data-pl-name="${esc(n)}" style="cursor:pointer">${esc(n)}</span>`).join('')
+    ? names.map((n) => `<button class="chip" data-pl-name="${esc(n)}">${esc(n)}</button>`).join('')
     : '<span class="dim">无</span>';
   onBox.querySelectorAll('[data-pl-name]').forEach((c) =>
     c.addEventListener('click', () => { $('#pl-name').value = c.dataset.plName; })
@@ -1515,7 +1726,7 @@ async function runPlayerOp(text, fn) {
   try {
     const r = await fn();
     toast(r.message || '操作完成', 'ok');
-    addLog(`[${new Date().toLocaleTimeString('zh-CN', { hour12: false })}] 🛡 ${r.message || '玩家权限已更新'}`);
+    addLog(`[${new Date().toLocaleTimeString('zh-CN', { hour12: false })}] ${r.message || '玩家权限已更新'}`);
   } catch (e) {
     toast('操作失败：' + e.message, 'err');
   } finally {
@@ -1534,7 +1745,7 @@ $('#pl-name').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#pl
 $('#pl-refresh').addEventListener('click', () => loadPlayers());
 
 /* ============================ 存档管理 ============================ */
-const worldsApiUrl = (p) => `/api/worlds${p}${TOKEN ? (p.includes('?') ? '&' : '?') + 'token=' + encodeURIComponent(TOKEN) : ''}`;
+const worldsApiUrl = (p) => `/api/worlds${p}`;
 async function worldsGet(p) {
   const r = await fetch(worldsApiUrl(p), { headers: { Accept: 'application/json' } });
   const j = await r.json().catch(() => ({ ok: false, error: 'HTTP ' + r.status }));
@@ -1604,7 +1815,7 @@ function renderWorldsUI(d) {
         row.appendChild(b0);
       }
       const bb = el('button', 'btn sm' + (w.botBound ? ' primary' : ''),
-        w.botBound ? '🤖 已绑定' : '🤖 未绑定');
+        w.botBound ? '已绑定' : '未绑定');
       bb.title = w.botBound
         ? '切换/启动此存档时自动拉起机器人（点击解绑）'
         : '切换/启动此存档时不会自动拉起机器人（点击绑定）';
@@ -1651,7 +1862,7 @@ async function runWorldOp(text, fn) {
   try {
     const r = await fn();
     toast(r.message || '操作完成', 'ok');
-    addLog(`[${new Date().toLocaleTimeString('zh-CN', { hour12: false })}] 🗂 ${r.message || '存档操作完成'}`);
+    addLog(`[${new Date().toLocaleTimeString('zh-CN', { hour12: false })}] ${r.message || '存档操作完成'}`);
   } catch (e) {
     toast('操作失败：' + e.message, 'err');
   } finally {
@@ -1714,7 +1925,7 @@ $('#wd-create').addEventListener('click', () => {
 $('#wd-refresh').addEventListener('click', () => loadWorlds());
 
 /* ============================ 服务端更新 ============================ */
-const updateApiUrl = (p) => `/api/update${p}${TOKEN ? (p.includes('?') ? '&' : '?') + 'token=' + encodeURIComponent(TOKEN) : ''}`;
+const updateApiUrl = (p) => `/api/update${p}`;
 async function updateGet(p) {
   const r = await fetch(updateApiUrl(p), { headers: { Accept: 'application/json' } });
   const j = await r.json().catch(() => ({ ok: false, error: 'HTTP ' + r.status }));
@@ -1740,6 +1951,7 @@ const PHASE_TEXT = {
   via: '正在同步协议桥接模组',
   recreate: '正在重建容器',
   starting: '等待新版本启动',
+  verify: '验证世界和机器人连接',
   rollback: '正在回滚',
   done: '已完成',
   failed: '失败',
@@ -1758,24 +1970,26 @@ function renderUpdate() {
   const lc = u.latestCheck || {};
   const compatEl = $('#up-compat');
   if (lc.supported) {
-    compatEl.textContent = lc.via ? `可（Via 桥接，bot 用 ${lc.botVersion}）` : `可（${lc.reason}）`;
+    compatEl.textContent = lc.via ? `支持（Via 桥接，机器人使用 ${lc.botVersion}）` : lc.reason ? `支持（${lc.reason}）` : '支持';
     compatEl.style.color = 'var(--ok)';
   } else {
     compatEl.textContent = `不可（${lc.reason || '不支持'}）`;
     compatEl.style.color = 'var(--warn)';
   }
   const au = u.autoUpdate || {};
-  $('#up-auto').textContent = au.enabled ? `开启 · 每 ${au.intervalHours} 小时检查` : '关闭';
-  $('#up-checked').textContent = au.lastCheckAt ? fmtDateTime(au.lastCheckAt) : '—';
+  const hour = n => String(n).padStart(2, '0') + ':00';
+  $('#up-auto').textContent = au.enabled ? ('每 ' + au.intervalHours + ' 小时 · ' + (au.install ? '无人时安装 ' + hour(au.startHour) + '–' + hour(au.endHour) : '仅检查并提醒')) : '关闭';
+  $('#up-checked').textContent = (au.lastCheckAt ? fmtDateTime(au.lastCheckAt) : '—') + (au.enabled && au.notice ? ' · ' + au.notice : '');
 
   const sel = $('#up-ver');
   const prev = sel.value;
   const releases = u.releases || [];
   if (releases.length) {
     sel.innerHTML = releases.map((r) =>
-      `<option value="${esc(r.version)}">${esc(r.version)}${r.compatible ? (r.via ? '（Via 桥接）' : '（兼容）') : '（bot 不兼容）'} · ${esc((r.releaseTime || '').slice(0, 10))}</option>`
+      `<option value="${esc(r.version)}">${esc(r.version)}${r.compatible ? (r.via ? '（Via 桥接）' : '（兼容）') : '（机器人不兼容）'} · ${esc((r.releaseTime || '').slice(0, 10))}</option>`
     ).join('');
-    const wanted = u.updateAvailable ? u.latestRelease : (u.latestCompatible?.version || releases[0].version);
+    if (!u.updateAvailable) sel.insertAdjacentHTML('afterbegin','<option value="">当前已是最新版，手动选择其他版本</option>');
+    const wanted = u.updateAvailable ? u.latestRelease : prev;
     if ([...sel.options].some((o) => o.value === wanted)) sel.value = wanted;
     else if (prev && [...sel.options].some((o) => o.value === prev)) sel.value = prev;
   } else {
@@ -1784,8 +1998,9 @@ function renderUpdate() {
 
   const job = u.job || {};
   if (job.running) setBadge('up-badge', [PHASE_TEXT[job.phase] || '更新中', 'warn']);
+  else if (u.manifestStale) setBadge('up-badge', ['版本清单已过期', 'warn']);
   else if (u.updateAvailable && lc.supported) setBadge('up-badge', ['有可用更新', 'acc']);
-  else if (u.updateAvailable) setBadge('up-badge', ['新版 bot 不兼容', 'warn']);
+  else if (u.updateAvailable) setBadge('up-badge', ['机器人不兼容', 'warn']);
   else setBadge('up-badge', ['已是最新', 'ok']);
 
   const msg = $('#up-msg');
@@ -1811,24 +2026,25 @@ function renderUpdate() {
     : '';
 
   const note = $('#up-note');
-  if (u.updateAvailable && !lc.supported) {
+  if (u.manifestStale) {
     note.style.display = '';
     note.className = 'note';
-    note.innerHTML =
-      `<b>${esc(u.latestRelease)} 需要比 mineflayer 支持的 ${esc(u.bot.maxSupported || '?')} 更新的版本。</b><br>` +
-      `自动更新不会强升（否则 bot 连不上）。可以在服务端装 ViaFabric + ViaBackwards 协议桥（Via 模组存在时自动同步到新版本）；` +
-      `手动点击更新时会二次确认，强制更新后 bot 可能暂时无法进入游戏。`;
+    note.textContent = '暂时无法获取最新版本，当前显示的是缓存。请重新检查后再安装。';
+  } else if (u.updateAvailable && !lc.supported) {
+    note.style.display = '';
+    note.className = 'note';
+    note.textContent = '机器人暂不支持 ' + u.latestRelease + '，自动安装已暂停。手动更新前请核对协议桥，或先解除当前存档的机器人绑定。';
   } else if (u.viaBridge) {
     note.style.display = '';
     note.className = 'note acc';
-    note.textContent = `已检测到 ViaFabric / ViaBackwards 协议桥：mineflayer 最高 ${u.bot.maxSupported} 的 bot 也可以连接最新版服务器。`;
+    note.textContent = '检测到 Via 协议桥。兼容性为预估，需验证模组版本与机器人实际连接。';
   } else {
     note.style.display = 'none';
   }
 
   const running = !!job.running;
   $('#up-check').disabled = running;
-  $('#up-run').disabled = running || !sel.value;
+  $('#up-run').disabled = running || !sel.value || !!u.manifestStale;
 }
 
 async function loadUpdate(showErr = true) {
@@ -1837,13 +2053,26 @@ async function loadUpdate(showErr = true) {
     updateInfo = u;
     renderUpdate();
     if (updatePollTimer) { clearTimeout(updatePollTimer); updatePollTimer = null; }
-    if (u.job?.running) updatePollTimer = setTimeout(() => loadUpdate(false), 2000);
+    if (u.job?.running && updateVisible()) updatePollTimer = setTimeout(refreshJob, 2000);
   } catch (err) {
     if (showErr) toast('读取更新信息失败：' + err.message, 'err');
     setBadge('up-badge', ['读取失败', 'err']);
   }
 }
 
+async function refreshJob() {
+  if (!updateVisible()) return;
+  try {
+    const { job } = await updateGet('/job');
+    if (!job.running) return loadUpdate(false);
+    updateInfo.job = job;
+    renderUpdate();
+  } catch {}
+  updatePollTimer = setTimeout(refreshJob, 2500);
+}
+document.addEventListener('visibilitychange', () => {
+  if (updateVisible()) loadUpdate(false);
+});
 $('#up-check').addEventListener('click', async () => {
   const btn = $('#up-check');
   const old = btn.textContent;
@@ -1857,11 +2086,14 @@ $('#up-check').addEventListener('click', async () => {
   } catch (e) {
     toast('检查更新失败：' + e.message, 'err');
   } finally {
-    btn.disabled = false;
+    btn.disabled = !!updateInfo?.job?.running;
     btn.textContent = old;
   }
 });
 
+$('#up-ver').addEventListener('change', () => {
+  $('#up-run').disabled = !$('#up-ver').value || !!updateInfo?.job?.running || !!updateInfo?.manifestStale;
+});
 $('#up-run').addEventListener('click', async () => {
   const u = updateInfo;
   if (!u) return;
@@ -1870,8 +2102,8 @@ $('#up-run').addEventListener('click', async () => {
   const rel = (u.releases || []).find((r) => r.version === version);
   const compatible = rel ? rel.compatible : false;
   let text = `把 Minecraft 服务端更新到 ${version}？\n\n会先暂停 bot、存盘停服、备份当前存档、重建容器并等待就绪；失败会自动回滚。\n`;
-  if (!compatible) text += `\n⚠️ bot 目前无法连接 ${version}，更新后 AI 角色可能进不了游戏！仍要继续吗？`;
-  else if (rel?.via) text += `\nℹ️ 将通过 ViaFabric+ViaBackwards 桥接让 bot 以 ${rel.botVersion} 连接，并自动同步新版本所需 Via 模组。`;
+  if (!compatible) text += `\nbot 目前无法连接 ${version}，如当前世界已解绑机器人，可以仅更新服务端。仍要继续吗？`;
+  else if (rel?.via) text += `\n将通过 ViaFabric+ViaBackwards 桥接让 bot 以 ${rel.botVersion} 连接，并自动同步新版本所需 Via 模组。`;
   if (!confirm(text)) return;
   try {
     const r = await updatePost('/run', { version, force: !compatible });
@@ -1885,53 +2117,115 @@ $('#up-run').addEventListener('click', async () => {
 });
 
 /* ============================ 交互 ============================ */
-document.querySelectorAll('.tabs button').forEach(b => {
-  b.addEventListener('click', () => {
-    document.querySelectorAll('.tabs button').forEach(x => x.classList.toggle('active', x === b));
-    document.querySelectorAll('.panel').forEach(p => p.classList.toggle('active', p.id === 'tab-' + b.dataset.tab));
-    if (b.dataset.tab === 'addons') loadAddons(false);   // 每次进来刷新一下
-    if (b.dataset.tab === 'worlds') loadWorlds(false);
-    if (b.dataset.tab === 'system') { loadUpdate(false); loadPlayers(false); loadViewSettings(false); }
-  });
+const app = $('#app');
+const drawerButtons = { sidebar:$('#menu'), inspector:$('#status-toggle') };
+function setDrawer(id) {
+  const previous = app.dataset.drawer;
+  if (id) app.dataset.drawer = id;
+  else delete app.dataset.drawer;
+  $('#scrim').hidden = !id;
+  for (const node of app.querySelectorAll(':scope > :is(aside,main,header)')) {
+    node.inert = !!id && node.id !== id;
+  }
+  for (const [name, button] of Object.entries(drawerButtons)) {
+    button.setAttribute('aria-expanded', String(name === id));
+  }
+  if (id) $('#' + id + ' .dismiss').focus();
+  else if (previous) drawerButtons[previous].focus({preventScroll:true});
+}
+for (const [name, button] of Object.entries(drawerButtons)) {
+  button.addEventListener('click', () => setDrawer(name));
+}
+document.querySelectorAll('.dismiss,#scrim').forEach(b => b.addEventListener('click', () => setDrawer()));
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && app.dataset.drawer) setDrawer();
+});
+for (const breakpoint of [760,960]) {
+  matchMedia(`(max-width:${breakpoint}px)`).addEventListener('change', () => setDrawer());
+}
+
+const tabs = [...document.querySelectorAll('.tabs button')];
+const sections = [...document.querySelectorAll('#sections button')];
+function updateVisible() {
+  return app.dataset.tab === 'system' && $('#tab-system').dataset.view === 'update' && !document.hidden;
+}
+function showSection(requested) {
+  const selected = sections.find(b => b.dataset.view === requested) || sections[0];
+  const view = selected.dataset.view;
+  $('#tab-system').dataset.view = view;
+  $('#tab-system').scrollTop = 0;
+  for (const b of sections) {
+    if (b === selected) b.setAttribute('aria-current','page');
+    else b.removeAttribute('aria-current');
+  }
+  for (const s of document.querySelectorAll('[data-section]')) s.hidden = s.dataset.section !== view;
+  selected.scrollIntoView({block:'nearest',inline:'nearest'});
+  if (view === 'update') loadUpdate(false);
+  if (view === 'players') loadPlayers(false);
+  if (view === 'view') loadViewSettings(false);
+}
+function showTab(requested, view) {
+  setDrawer();
+  const current = tabs.find(b => b.dataset.tab === requested) || tabs[0];
+  const tab = current.dataset.tab;
+  app.dataset.tab = tab;
+  $('#page-title').textContent = current.textContent;
+  document.title = current.textContent + ' · MC-AI';
+  for (const b of tabs) {
+    b.classList.toggle('active',b === current);
+    if (b === current) b.setAttribute('aria-current','page');
+    else b.removeAttribute('aria-current');
+  }
+  for (const p of document.querySelectorAll('.panel')) p.classList.toggle('active', p.id === 'tab-' + tab);
+  if (tab === 'system') showSection(view || $('#tab-system').dataset.view);
+  if (tab === 'addons') loadAddons(false);
+  if (tab === 'settings' && $('#settings').childElementCount) ensureModelsDetected();
+  if (tab === 'worlds') loadWorlds(false);
+  if (tab === 'log') showLogs();
+  if (tab === 'console') $('#chatlog').scrollTop = $('#chatlog').scrollHeight;
+}
+function rememberTab() {
+  const tab = app.dataset.tab;
+  const query = new URLSearchParams();
+  if (tab !== 'console') query.set('tab', tab);
+  if (tab === 'system') query.set('view', $('#tab-system').dataset.view);
+  history.replaceState(null, '', location.pathname + (query.size ? '?' + query : ''));
+}
+tabs.forEach(b => b.addEventListener('click', () => { showTab(b.dataset.tab); rememberTab(); }));
+sections.forEach(b => b.addEventListener('click', () => { showSection(b.dataset.view); rememberTab(); }));
+$('#auto-link').addEventListener('click', () => {
+  showTab('settings');
+  rememberTab();
+  const group = $('[data-path="panel.autoUpdate.enabled"]')?.closest('details');
+  if (group) {
+    group.open = true;
+    group.scrollIntoView({block:'start'});
+    group.querySelector('summary').focus({preventScroll:true});
+  }
 });
 
-function submitCmd() {
-  const v = $('#cmd').value.trim();
-  if (!v) return;
-  send({ type: 'cmd', text: v });
-  addChat({ username: '我（控制台）', message: v, self: false });
-  $('#cmd').value = '';
+function submitCmd(text) {
+  const v = text.trim();
+  if (!v || !send({ type:'cmd', text:v })) return false;
+  addChat({ mine:true, message:v });
+  return true;
 }
-$('#btn-send').addEventListener('click', submitCmd);
-$('#cmd').addEventListener('keydown', e => { if (e.key === 'Enter') submitCmd(); });
-
+$('.inputbar').addEventListener('submit', e => {
+  e.preventDefault();
+  if (submitCmd($('#cmd').value)) $('#cmd').value = '';
+});
 document.querySelectorAll('[data-quick]').forEach(b =>
-  b.addEventListener('click', () => { send({ type: 'cmd', text: b.dataset.quick }); addChat({ username:'我（控制台）', message: b.dataset.quick }); }));
+  b.addEventListener('click', () => submitCmd(b.dataset.quick)));
 document.querySelectorAll('[data-skill]').forEach(b =>
   b.addEventListener('click', () => send({ type: 'skill', name: b.dataset.skill, args: {} })));
-
-$('#btn-stop').addEventListener('click', () => send({ type: 'interrupt' }));
+$('#btn-stop').addEventListener('click', () => send({ type:'interrupt' }));
 $('#btn-reconnect').addEventListener('click', () => {
-  if (confirm('强制断开并重连 Minecraft 服务器？正在进行的任务会被打断。')) send({ type: 'reconnect' });
+  if (confirm('让机器人重新连接服务器？当前任务将中断。')) send({ type:'reconnect' });
 });
 
-/* ============================ 启动 ============================ */
-// 控制台设了 web.token 时，系统页的 fpk 下载链接也要带上口令
-document.querySelectorAll('a[href$=".fpk"]').forEach((a) => {
-  if (TOKEN) a.href = a.getAttribute('href') + '?token=' + encodeURIComponent(TOKEN);
-});
 connect();
-addLog('控制台已就绪，等待连接…');
-loadAddons(false);
-loadWorlds(false);
-loadUpdate(false);
-
-// 支持 ?tab=addons 之类的深链，直接打开某个标签页
-const wantTab = params.get('tab');
-if (wantTab) {
-  const btn = document.querySelector(`.tabs button[data-tab="${wantTab}"]`);
-  if (btn) btn.click();
-}
+addLog('等待连接…');
+showTab(params.get('tab'), params.get('view'));
 </script>
 </body>
 </html>

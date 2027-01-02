@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>登录 · MC-AI 控制台</title>
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;color:#202d29;min-height:100vh;min-height:100dvh;display:grid;place-items:center;background:#f3f6f3;font:14px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;padding:22px}
+  main{width:min(410px,100%);background:white;border:1px solid #dbe3dd;border-radius:10px;box-shadow:0 6px 18px #23372a06;padding:30px 37px 28px}
+  .brand{display:flex;align-items:center;gap:8px;font:bold 19px/1.2 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#21362e}
+  .mark{width:29px;height:29px}
+  .scene{width:176px;display:block;margin:10px auto 15px}
+  .scene[hidden]+h1{margin-top:22px}
+  h1{margin:0 0 22px;font-size:21px;font-weight:640;text-align:center}
+  label{display:block;margin:16px 0 6px;color:#354941;font-weight:500}
+  input,button{width:100%;font:inherit;color:inherit;border:1px solid #cfd9d3;border-radius:6px;padding:10px 12px;background:white}
+  input:focus,button:focus-visible{outline:2px solid #cde6d9;border-color:#498a72}
+  input::placeholder{color:#809088}
+  button{margin-top:22px;color:white;background:#16694f;border:0;font-weight:570;cursor:pointer;font-size:15px}
+  button:hover{background:#11533f}button:disabled{opacity:.6;cursor:wait}
+  p{font-size:13px;color:#677970;text-align:center;margin:17px 0 0}
+  #status{color:#ad3832}
+  [hidden],#status:empty{display:none}
+  a{color:#16694f;text-decoration:none}
+  a:hover{text-decoration:underline}
+  @media(max-width:470px){main{padding:24px}body{padding:16px}input{font-size:16px}}
+  @media(max-height:690px){.scene{display:none}h1{margin-top:18px}}
+</style>
+</head>
+<body>
+<main>
+<div class="brand"><svg viewBox="0 0 32 32" class="mark" aria-hidden="true">
+  <path fill="#abe2a4" d="M16 1 30 8.5 16 16 2 8.5z"/>
+  <path fill="#6fc28b" d="M2 8.5 16 16v15L2 23.5z"/>
+  <path fill="#409773" d="M30 8.5 16 16v15l14-7.5z"/>
+  <path fill="#1e433a" d="M5.5 14.5 9 16.4v4.1l-3.5-1.9zm17 2.1 4-2.1v4.1l-4 2.1z"/>
+</svg>MC-AI</div>
+<svg class="scene" viewBox="0 0 136 60" shape-rendering="crispEdges" aria-hidden="true">
+  <defs>
+    <g id="spruce">
+      <path fill="#815a40" d="M-1 0h3v-10h-3z"/>
+      <path fill="#24554a" d="M-1-28h2v4h2v4h2v3H3v2h2v2h2v3H4v2h3v2h2v3H-8v-3h2v-2h2v-2h-2v-3h2v-2h2v-2h-2v-3h2v-4h1z"/>
+      <path fill="#468064" d="M-1-28h2v6H0v2h-2v2h-2v-2h2v-4h1zm-1 11h3v2H0v2h-2v1h-4v-1h2v-2h2zm-2 7h3v2h-1v2h-3v1h-3v-1h2v-2h2z"/>
+    </g>
+    <path id="cloud" d="M0 0h4v-2h3v-2h7v2h3v2h6v2H0z"/>
+  </defs>
+  <g fill="#deebe7"><use href="#cloud" x="15" y="17"/><use href="#cloud" x="70" y="8"/><use href="#cloud" x="105" y="18"/></g>
+  <path fill="#f5c565" d="M94 12h8v2h2v8h-2v2h-8v-2h-2v-8h2z"/>
+  <path fill="#d3e4e1" d="M4 41h8v-5h5v-6h6v-5h6v5h7v-6h5v-4h4v-5h8v5h4v4h4v4h8v-5h5v-4h6v5h5v4h5v4h5v-4h7v-3h7v5h7v4h6v7z"/>
+  <path fill="#9cbeba" d="M6 40h13v-3h6v-4h6v-3h5v-6h5v-4h4v-2h3v9h4v3h7v3h7v-4h4v-3h3v-4h3v9h5v6h31v5z"/>
+  <path fill="#77a490" d="M2 44h7v-5h8v-3h6v-3h8v4h7v4h39v-4h11v-3h9v-4h11v3h8v4h7v4h9v5H2z"/>
+  <path fill="#427968" d="M0 46h12v-4h12v-3h9v2h10v2h28v-3h28v-3h10v3h10v2h11v4h6v3H0z"/>
+  <use href="#spruce" x="18" y="47"/><use href="#spruce" x="34" y="42"/>
+  <path fill="#ede6da" d="M64 19h3v-4h3v-3h-6v-2h-3v4h4v2h-1z"/>
+  <path fill="#50483e" d="M63 19h5v12h-5z"/>
+  <path fill="#946340" d="M42 34h36v12H42z"/>
+  <path fill="#d5a16b" d="M44 46V33h2v-3h3v-3h6v3h3v3h2v13z"/>
+  <path fill="#6d4936" d="M40 35h2v-3h3v-3h3v-3h2v-2h4v2h3v3h3v3h3v1h17v3H62v-2h-3v-2h-3v-2h-2v-2h-4v2h-2v2h-2v2h-2v2h-4zm9 2h6v9h-6zm12 0h2v9h-2zm15 0h2v9h-2z"/>
+  <path fill="#bc6540" d="M52 24h18v2h3v3h3v3h4v2H62v-2h-2v-3h-3v-3h-5z"/>
+  <path stroke="#e29459" stroke-width="2" d="M50 25h20m-13 3h16m-12 3h15"/>
+  <path fill="#ffdc87" d="M50 32h4v3h-4zm16 6h3v4h-3zm4 0h3v4h-3z"/>
+  <use href="#spruce" x="91" y="45"/><use href="#spruce" x="108" y="40"/><use href="#spruce" x="118" y="49"/>
+  <path fill="#ace0dc" d="M4 47h128v3h-14v3h-12v2H72v4H50v-2H20v-3H9v-2H4z"/>
+  <path fill="#81b4a2" d="M0 47h63v2H37v3H8v-2H0zm78-1h58v3h-14v2H93v-2H78z"/>
+  <path fill="#91b96c" d="M0 45h8v-2h21v2h10v-2h10v2h31v-2h9v2h24v-2h16v3h7v2H85v-1H49v1H0z"/>
+  <path fill="#376657" d="M0 48h36v2h10v2H11v-2H0zm96 0h40v2h-12v2h-18v-2H96z"/>
+  <path fill="#fff" d="M63 50h17v1H63zm-12 3h17v1H51zm25 1h13v1H76zm-37 3h15v1H39z"/>
+</svg>
+<h1>登录控制台</h1>
+<form>
+<div id="identity"><label for="username">管理员账号</label>
+<input id="username" name="username" type="text" value="admin" maxlength="40" required autocomplete="username"></div>
+<label for="password" id="password-label">密码</label>
+<input id="password" name="password" type="password" placeholder="请输入密码" maxlength="128" required autocomplete="current-password">
+<div id="reset" hidden>
+<label for="next">新密码</label><input id="next" type="password" minlength="12" maxlength="128" autocomplete="new-password" placeholder="至少 12 个字符">
+<label for="repeat">确认新密码</label><input id="repeat" type="password" maxlength="128" autocomplete="new-password">
+</div>
+<p role="alert" id="status"></p>
+<button type="submit">登录</button>
+</form>
+<p id="tip">登录有效期为 12 小时</p>
+</main>
+<script>
+const el = id => document.getElementById(id)
+const change = location.pathname === '/account'
+const btn = document.querySelector('button')
+if (change) {
+  document.title = '修改密码 · MC-AI 控制台'
+  document.querySelector('.scene').hidden = true
+  document.querySelector('h1').textContent = '修改管理员密码'
+  el('identity').hidden = true
+  el('password-label').textContent = '当前密码'
+  el('reset').hidden = false
+  el('next').required = el('repeat').required = true
+  btn.textContent = '保存并重新登录'
+  el('tip').innerHTML = '<a href="/">取消并返回控制台</a>'
+}
+if (location.search === '?changed') el('tip').textContent = '密码已修改，请重新登录'
+if (location.search === '?expired') el('tip').textContent = '登录已过期，请重新登录'
+document.querySelector('form').addEventListener('submit', async e => {
+  e.preventDefault()
+  if (change && el('next').value !== el('repeat').value) {
+    el('status').textContent = '两次输入的新密码不一致'
+    return
+  }
+  el('status').textContent = ''
+  btn.disabled = true
+  try {
+    const r = await fetch(change ? '/auth/password' : '/auth/login', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({ username:el('username').value, password:el('password').value,
+        newPassword:change ? el('next').value : undefined })
+    })
+    const data = await r.json()
+    if (!data.ok) { el('status').textContent = data.error; return }
+    location.replace(change ? '/login?changed' : '/')
+  } catch { el('status').textContent = '连接失败，请检查网络后重试' }
+  finally { btn.disabled = false }
+})
+</script>
+</body></html>

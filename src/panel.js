@@ -12,6 +12,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { fork } from 'node:child_process';
 
+import { policy, waitForBot } from './update-policy.js';
+import { createPoller } from './poll.js';
 import { createWebUI } from './webui.js';
 import { createSysctl, run } from './sysctl.js';
 import { createAddons } from './addons.js';
@@ -113,7 +115,7 @@ let cfg = readConfig();
 
 const RESTART_KEYS = [
   'server.host', 'server.port', 'server.version',
-  'bot.username', 'web.port', 'web.token'
+  'bot.username', 'web.port', 'web.host'
 ];
 
 function flatten(obj, prefix = '', out = {}) {
@@ -139,30 +141,46 @@ function deepSet(obj, dotted, value) {
 function getSafeConfig() {
   const copy = JSON.parse(JSON.stringify(cfg));
   if (copy.llm?.apiKey) copy.llm.apiKey = SECRET_MASK;
-  if (copy.web?.token) copy.web.token = SECRET_MASK;
+  if (copy.web) delete copy.web.token;
+  copy.panel ||= {};
+  copy.panel.autoUpdate = policy(copy.panel.autoUpdate);
   return copy;
 }
 
 function writeConfig() {
+  const tmp = CONFIG_FILE + '.' + process.pid + '.tmp';
   try {
-    fs.writeFileSync(CONFIG_FILE, JSON.stringify(cfg, null, 2) + '\n');
-  } catch (err) {
-    log(`⚠️ 写入 config.json 失败: ${err.message}`);
-  }
+    fs.writeFileSync(tmp, JSON.stringify(cfg, null, 2) + '\n', { mode:0o600, flag:'wx', flush:true });
+    fs.renameSync(tmp, CONFIG_FILE);
+  } finally { fs.rmSync(tmp, { force:true }); }
 }
 
 function setConfig(patch) {
+  if (serverBusy) throw Error('服务端操作期间请稍后再保存设置');
+  const old = cfg;
+  const update = patch?.panel?.autoUpdate;
+  if (update) {
+    const { startHour = 3, endHour = 5, intervalHours = 24 } = { ...cfg.panel?.autoUpdate, ...update };
+    if (![startHour,endHour].every(n => Number.isInteger(n) && n >= 0 && n <= 23) || startHour === endHour)
+      throw Error('维护时段必须是 0 到 23 的两个不同整点');
+    if (!Number.isInteger(intervalHours) || intervalHours < 1 || intervalHours > 720) throw Error('检查间隔应为 1 到 720 个整小时');
+  }
   const needReconnect = [];
+  const accepted = {};
+  const next = structuredClone(cfg);
   for (const [key, value] of Object.entries(flatten(patch))) {
-    if (value === SECRET_MASK) continue;
-    deepSet(cfg, key, value);
+    if (value === SECRET_MASK || key === 'web.token') continue;
+    if (!/^(llm|server|web|state|bot|agent|behavior|panel\.autoUpdate)\.[a-zA-Z][a-zA-Z0-9_]*$/.test(key)
+        || key.endsWith('.constructor')) throw Error('不支持的设置项');
+    deepSet(next, key, value);
+    deepSet(accepted, key, value);
     if (RESTART_KEYS.includes(key)) needReconnect.push(key);
   }
-  if (cfg.llm && !cfg.llm.apiKey) delete cfg.llm.apiKey;
-
-  writeConfig();
+  if (next.llm && !next.llm.apiKey) delete next.llm.apiKey;
+  cfg = next;
+  try { writeConfig(); } catch (err) { cfg = old; throw err; }
   // 让运行中的 bot 立刻用上新配置（它自己不再写文件）
-  sendToBot({ t: 'applyConfig', patch });
+  sendToBot({ t: 'applyConfig', patch:accepted });
 
   const uniq = [...new Set(needReconnect)];
   log(`⚙️  设置已更新${uniq.length ? `（重启后生效: ${uniq.join(', ')}）` : ''}`);
@@ -179,6 +197,13 @@ let stopRequested = false;
 let crashCount = 0;
 let restartTimer = null;
 let lastBotState = null;
+let botStateAt = 0;
+let botGeneration = 0;
+function botState() {
+  const s = lastBotState;
+  return { running:!!child, online:!!s?.bot?.online && Date.now()-botStateAt < 4000, at:botStateAt,
+    generation:botGeneration, username:s?.bot?.username, busy:s?.busy, queue:s?.queue };
+}
 
 function sendToBot(msg) {
   if (child && child.connected) {
@@ -223,6 +248,8 @@ function onBotMessage(msg) {
       broadcast({ type: 'chat', username: msg.username, message: msg.message, self: msg.self });
       break;
     case 'state':
+      if (msg.state?.bot?.online && !lastBotState?.bot?.online) botGeneration++;
+      botStateAt = Date.now();
       lastBotState = msg.state;
       if (botStatus === 'starting') botStatus = 'running';
       break;
@@ -483,7 +510,8 @@ async function worldRestartOp(label, fn) {
     try {
       await sysctl.stopServer();
     } catch (err) {
-      log(`⚠️ 停止服务器时出错: ${err.message}`);
+      sendToBot({ t: 'resumeReconnect' });
+      throw new Error('无法确认已停服，已取消存档操作。' + err.message);
     }
     try {
       const res = await fn();
@@ -701,12 +729,12 @@ const updater = createUpdater({
   sysctl,
   log,
   broadcast: (obj) => broadcast(obj),
-  sendToBot,
-  parkBot,
+  botState, stopBot, startBot, checkBot: () => waitForBot(botState),
   getConfig: () => cfg,
   saveConfig: (next) => {
+    const prev = cfg;
     cfg = next;
-    writeConfig();
+    try { writeConfig(); } catch (err) { cfg = prev; throw err; }
     broadcast({ type: 'config', config: getSafeConfig() });
   },
   exclusive,
@@ -714,8 +742,11 @@ const updater = createUpdater({
 });
 
 const updaterActions = {
+  currentJob: updater.currentJob,
   check: (opts = {}) => updater.check(opts),
   start: (version, opts = {}) => {
+    if (serverBusy) throw new Error('服务器操作进行中，请稍候');
+    if (updater.checkPending()) throw Error('上次更新尚未完成恢复，请核对旧容器和备份');
     if (updater.currentJob().running) throw new Error('更新正在进行中，请稍候');
     if (!version) throw new Error('缺少目标版本');
     updater
@@ -730,10 +761,12 @@ const updaterActions = {
   }
 };
 
-async function pollServer() {
+const poller = createPoller({ read: readServer });
+function pollServer() { return poller.poll(); }
+async function readServer(withPlayers) {
   try {
     const st = await sysctl.status();
-    const players = st.running ? await sysctl.players() : null;
+    const players = st.running && withPlayers ? await sysctl.players() : null;
     serverInfo = { ...st, players, container: sysctl.container };
   } catch (err) {
     serverInfo = { ...serverInfo, error: err.message };
@@ -774,6 +807,7 @@ if (!lock.ok) {
 log('=== MC-AI 控制面板启动 ===');
 
 webui = createWebUI({
+  onPresence: poller.presence,
   cfg,
   log,
   getState,
@@ -781,7 +815,7 @@ webui = createWebUI({
     skillList,
     getSafeConfig,
     setConfig,
-    addons,
+    addons: { ...addons, ...Object.fromEntries(['upload','toggle','remove','install','switchType'].map(key => [key, (...args) => exclusive(() => addons[key](...args))])) },
     worlds: worldActions,
     updater: updaterActions,
     models: (opts = {}) => listModels(cfg.llm, opts),
@@ -789,6 +823,7 @@ webui = createWebUI({
     serverView: viewActions,
 
     submit: (text) => {
+      if (updater.currentJob().running) throw Error('服务器更新中，请稍后再试');
       if (!sendToBot({ t: 'cmd', text })) {
         broadcast({ type: 'toast', level: 'warn', text: 'bot 没在运行，先在"系统"页启动它' });
       }
@@ -797,6 +832,7 @@ webui = createWebUI({
     interrupt: () => sendToBot({ t: 'interrupt' }),
     clearQueue: () => sendToBot({ t: 'clearQueue' }),
     runSkill: async (name, args) => {
+      if (updater.currentJob().running) throw Error('服务器更新中，请稍后再试');
       if (!sendToBot({ t: 'skill', name, args })) {
         throw new Error('bot 没在运行，先在"系统"页启动它');
       }
@@ -806,14 +842,17 @@ webui = createWebUI({
 
     // 进程与容器管理
     botStart: () => {
+      if (serverBusy) throw Error('服务器操作中，稍后再启动机器人');
       const r = startBot();
       return r;
     },
     botStop: () => {
+      if (serverBusy) throw Error('服务器操作中，稍后再停止机器人');
       stopBot().then((m) => broadcast({ type: 'toast', level: 'ok', text: m }));
       return '正在停止 bot…';
     },
     botRestart: () => {
+      if (serverBusy) throw Error('服务器操作中，稍后再重启机器人');
       restartBot().then((m) => broadcast({ type: 'toast', level: 'ok', text: m }));
       return '正在重启 bot…';
     },
@@ -825,8 +864,7 @@ webui = createWebUI({
 
 broadcast = webui.broadcast;
 
-pollServer();
-setInterval(pollServer, 3000);
+poller.start();
 
 // 自动更新：启动后先检查一次，之后每 10 分钟看一眼是否到间隔
 const autoTick = () =>
@@ -862,6 +900,7 @@ let closing = false;
 async function shutdown(sig) {
   if (closing) return;
   closing = true;
+  poller.stop();
   log(`👋 面板收到 ${sig}，正在退出…`);
   try {
     await stopBot({ timeoutMs: 6000 });

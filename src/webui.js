@@ -5,6 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
+import { createAuth, sameOrigin } from './auth.js';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 
@@ -20,25 +21,62 @@ const MIME = {
   '.ico': 'image/x-icon'
 };
 
-export function createWebUI({ cfg, log, getState, actions }) {
+export function createWebUI({ cfg, log, getState, actions, auth = createAuth(), onPresence = () => {} }) {
   const webCfg = cfg.web || {};
   const host = webCfg.host || '0.0.0.0';
-  const port = Number(webCfg.port) || 3082;
-  const token = webCfg.token || '';
+  const port = Number(webCfg.port ?? 3082);
 
   const clients = new Set();
   let stateTimer = null;
 
   /* ------------------------------ HTTP ------------------------------ */
 
+  function revoke(sid) {
+    for (const ws of clients) if (!sid || ws.sid === sid) ws.close(4001, 'login required');
+  }
+  function presence() {
+    onPresence([...clients].some(ws => ws.visible && ws.readyState === 1));
+  }
   const server = http.createServer((req, res) => {
-    const url = new URL(req.url, 'http://localhost');
-
-    if (token && url.searchParams.get('token') !== token) {
-      res.writeHead(401, { 'Content-Type': 'text/plain; charset=utf-8' });
-      res.end('需要 token：请在网址后面加上 ?token=你的口令');
+    let url;
+    try { url = new URL(req.url, 'http://localhost'); } catch { return res.writeHead(400).end(); }
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    const route = url.pathname;
+    if (route.startsWith('/auth/')) {
+      return auth.handle(req, res, route, readJson, json, revoke).catch(() => {
+        if (!res.headersSent) json(res, 500, {ok:false, error:'账号服务暂时不可用'});
+      });
+    }
+    const read = req.method === 'GET' || req.method === 'HEAD';
+    // 地图只需要这个固定的只读文件，其他静态文件与下载均要求登录。
+    if (route === '/sprint-racer-rp.zip' && read) {
+      const zip = path.join(PUBLIC_DIR, 'sprint-racer-rp.zip');
+      fs.lstat(zip, (err, stat) => {
+        if (err || !stat.isFile()) return res.writeHead(404).end();
+        res.writeHead(200, { 'Content-Type':'application/zip', 'Content-Length':stat.size, 'Cache-Control':'public, max-age=600' });
+        if (req.method === 'HEAD') return res.end();
+        const stream = fs.createReadStream(zip);
+        res.once('close', () => stream.destroy());
+        stream.on('error', () => res.destroy()).pipe(res);
+      });
       return;
     }
+    const signed = !!auth.session(req);
+    if (read && (route === '/login' || (signed && route === '/account'))) {
+      return fs.readFile(path.join(PUBLIC_DIR, 'login.html'), (err, data) => {
+        if (err) return res.writeHead(503).end();
+        res.writeHead(200, { 'Content-Type':'text/html; charset=utf-8' });
+        res.end(data);
+      });
+    }
+    if (!signed) {
+      if (read && ['/', '/index.html', '/account'].includes(route)) return res.writeHead(303, {Location:'/login'}).end();
+      return json(res, 401, {ok:false, error:'请先登录'});
+    }
+    if (!read && !sameOrigin(req)) return json(res, 403, {ok:false, error:'请求来源不匹配'});
+    if (url.searchParams.has('token')) return res.writeHead(303, {Location:'/'}).end();
 
     // 模组 / 插件管理的 JSON API（上传走原始 body，避免手写 multipart）
     if (url.pathname === '/api/addons' || url.pathname.startsWith('/api/addons/')) {
@@ -66,7 +104,7 @@ export function createWebUI({ cfg, log, getState, actions }) {
       return;
     }
 
-    let rel = url.pathname === '/' ? '/index.html' : url.pathname;
+    const rel = '/index.html';
 
     // 飞牛应用包下载：让用户能在浏览器里直接拿到 fpk，再去应用中心「从电脑上传」
     // 用白名单映射，避免任意路径读取
@@ -75,7 +113,7 @@ export function createWebUI({ cfg, log, getState, actions }) {
       '/gpt-sovits.fpk': ['fnos-app-sovits', 'gpt-sovits.fpk'],
       '/jizhangben.fpk': ['fnos-app-jizhangben', 'jizhangben.fpk']
     };
-    if (FPK_ROUTES[url.pathname]) {
+    if (read && Object.hasOwn(FPK_ROUTES, url.pathname)) {
       const fpkPath = path.resolve(PUBLIC_DIR, '..', ...FPK_ROUTES[url.pathname]);
       fs.readFile(fpkPath, (err, data) => {
         if (err) {
@@ -93,6 +131,7 @@ export function createWebUI({ cfg, log, getState, actions }) {
       return;
     }
 
+    if (!read || !['/', '/index.html'].includes(route)) return res.writeHead(404).end();
     const filePath = path.join(PUBLIC_DIR, path.normalize(rel).replace(/^(\.\.[/\\])+/, ''));
 
     if (!filePath.startsWith(PUBLIC_DIR)) {
@@ -108,7 +147,7 @@ export function createWebUI({ cfg, log, getState, actions }) {
       }
       res.writeHead(200, {
         'Content-Type': MIME[path.extname(filePath)] || 'application/octet-stream',
-        'Cache-Control': 'no-cache'
+        'Cache-Control': 'no-store'
       });
       res.end(data);
     });
@@ -120,7 +159,7 @@ export function createWebUI({ cfg, log, getState, actions }) {
     const body = JSON.stringify(obj);
     res.writeHead(code, {
       'Content-Type': 'application/json; charset=utf-8',
-      'Cache-Control': 'no-cache',
+      'Cache-Control': 'no-store',
       'Content-Length': Buffer.byteLength(body)
     });
     res.end(body);
@@ -281,6 +320,7 @@ export function createWebUI({ cfg, log, getState, actions }) {
     if (!updater) return json(res, 501, { ok: false, error: '更新功能未启用' });
     const route = url.pathname.replace(/^\/api\/update\/?/, '');
     try {
+      if (req.method === 'GET' && route === 'job') return json(res, 200, {ok:true, job:updater.currentJob()});
       if (req.method === 'GET' && (route === '' || route === 'status')) {
         const force = url.searchParams.get('force') === '1' || url.searchParams.get('check') === '1';
         return json(res, 200, { ok: true, ...(await updater.check({ force })) });
@@ -383,15 +423,26 @@ export function createWebUI({ cfg, log, getState, actions }) {
 
   /* ------------------------------ WebSocket ------------------------------ */
 
-  const wss = new WebSocketServer({ server, path: '/ws' });
-
-  wss.on('connection', (ws, req) => {
-    const url = new URL(req.url, 'http://localhost');
-    if (token && url.searchParams.get('token') !== token) {
-      ws.close(4001, 'unauthorized');
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
+  server.on('upgrade', (req, socket, head) => {
+    const sid = auth.session(req);
+    if (req.url !== '/ws' || !sid || !sameOrigin(req)) {
+      socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
       return;
     }
+    wss.handleUpgrade(req, socket, head, ws => {
+      ws.sid = sid;
+      wss.emit('connection', ws, req);
+    });
+  });
+
+  wss.on('connection', (ws) => {
+    ws.alive = true;
+    ws.on('pong', () => { ws.alive = true; });
+    ws.on('error', () => ws.terminate());
+    ws.visible = true;
     clients.add(ws);
+    presence();
     log(`🖥  Web 控制台已连接（当前 ${clients.size} 个窗口）`);
 
     send(ws, {
@@ -402,9 +453,15 @@ export function createWebUI({ cfg, log, getState, actions }) {
     });
 
     ws.on('message', async (raw) => {
+      if (!auth.valid(ws.sid)) return ws.close(4001, 'login required');
       let msg;
       try {
         msg = JSON.parse(raw.toString());
+        if (msg?.type === 'visibility') {
+          ws.visible = !!msg.visible;
+          presence();
+          return;
+        }
       } catch {
         return send(ws, { type: 'toast', level: 'error', text: '消息不是合法 JSON' });
       }
@@ -417,6 +474,7 @@ export function createWebUI({ cfg, log, getState, actions }) {
 
     ws.on('close', () => {
       clients.delete(ws);
+      presence();
       log(`🖥  Web 控制台断开（剩余 ${clients.size} 个窗口）`);
     });
     ws.on('error', () => clients.delete(ws));
@@ -498,11 +556,20 @@ export function createWebUI({ cfg, log, getState, actions }) {
   function broadcast(obj) {
     const data = JSON.stringify(obj);
     for (const ws of clients) {
-      if (ws.readyState === 1) ws.send(data);
+      if (!auth.valid(ws.sid)) { ws.close(4001, 'expired'); continue; }
+      if (ws.readyState === 1 && ws.bufferedAmount < 1024 * 1024 && (obj.type !== 'state' || ws.visible)) ws.send(data);
     }
   }
 
   /* ------------------------------ 启动 ------------------------------ */
+
+  const heartbeat = setInterval(() => {
+    for (const ws of clients) {
+      if (!ws.alive) { ws.terminate(); continue; }
+      if (ws.readyState === 1) { ws.alive = false; ws.ping(); }
+    }
+  },30000);
+  heartbeat.unref();
 
   server.on('error', (err) => {
     if (err.code === 'EADDRINUSE') {
@@ -515,16 +582,16 @@ export function createWebUI({ cfg, log, getState, actions }) {
   });
 
   server.listen(port, host, () => {
-    const shown = host === '0.0.0.0' ? '本机IP' : host;
-    log(`🖥  Web 控制台: http://${shown}:${port}${token ? '/?token=***' : ''}`);
+    log('🖥  Web 控制台已启动，端口 ' + server.address().port + '，已启用登录认证');
     stateTimer = setInterval(() => {
       if (clients.size) broadcast({ type: 'state', state: getState() });
     }, 1000);
   });
 
   return {
-    broadcast,
+    broadcast, server,
     close() {
+      clearInterval(heartbeat);
       clearInterval(stateTimer);
       for (const ws of clients) ws.close();
       wss.close();

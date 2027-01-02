@@ -18,7 +18,9 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 
 import { run } from './sysctl.js';
-import { buildRunArgs } from './container.js';
+import { createHash } from 'node:crypto';
+import { policy, inWindow, onlyBotOrEmpty, newerRelease } from './update-policy.js';
+import { deployRelease } from './deploy.js';
 
 const require = createRequire(import.meta.url);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -35,7 +37,6 @@ const MANIFEST_URLS = [
   'https://bmclapi2.bangbang93.com/mc/game/version_manifest_v2.json'
 ];
 const MANIFEST_TTL = 6 * 3600 * 1000;
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function readJson(file, fallback = null) {
   try {
@@ -47,7 +48,9 @@ function readJson(file, fallback = null) {
 function writeJson(file, obj) {
   try {
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, JSON.stringify(obj, null, 2) + '\n');
+    const tmp = file + '.tmp-' + process.pid;
+    fs.writeFileSync(tmp, JSON.stringify(obj, null, 2) + '\n', {mode:0o600,flush:true});
+    fs.renameSync(tmp,file);
   } catch {
     /* ignore */
   }
@@ -137,7 +140,7 @@ export function compatibility(version, mods = []) {
   };
 }
 
-export function createUpdater({ container, worlds, sysctl, log, broadcast = () => {}, sendToBot = () => {}, parkBot = async () => {}, getConfig, saveConfig, exclusive, pollServer = async () => {} }) {
+export function createUpdater({ container, worlds, sysctl, log, broadcast = () => {}, botState, stopBot, startBot, checkBot, getConfig, saveConfig, exclusive, pollServer = async () => {} }) {
   let job = {
     running: false,
     phase: 'idle',
@@ -149,16 +152,7 @@ export function createUpdater({ container, worlds, sysctl, log, broadcast = () =
     error: null
   };
   let autoTicking = false;
-  let lastAutoLogKey = '';
-
-  const getAutoConfig = () => {
-    const a = getConfig()?.panel?.autoUpdate || {};
-    return {
-      enabled: a.enabled !== false,
-      intervalHours: Math.max(1, Number(a.intervalHours) || 24),
-      allowIncompatible: !!a.allowIncompatible
-    };
-  };
+  const getAutoConfig = () => policy(getConfig()?.panel?.autoUpdate);
 
   function readState() {
     return readJson(STATE_FILE, {}) || {};
@@ -186,7 +180,7 @@ export function createUpdater({ container, worlds, sysctl, log, broadcast = () =
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const d = await res.json();
         const versions = (d.versions || [])
-          .filter((v) => v.type === 'release')
+          .filter((v) => v.type === 'release' && /^[0-9]+(\.[0-9]+){1,3}$/.test(v.id))
           .map((v) => ({ id: v.id, releaseTime: v.releaseTime || null }));
         if (!versions.length) throw new Error('版本列表为空');
         const fresh = {
@@ -285,6 +279,7 @@ export function createUpdater({ container, worlds, sysctl, log, broadcast = () =
       snapshot: manifest.snapshot || null,
       manifestFetchedAt: manifest.fetchedAt || null,
       updateAvailable: !!latest && latest !== current,
+      manifestStale: !!manifest.stale,
       latestCompatible,
       latestCheck: {
         version: latest,
@@ -299,8 +294,9 @@ export function createUpdater({ container, worlds, sysctl, log, broadcast = () =
       autoUpdate: {
         enabled: auto.enabled,
         intervalHours: auto.intervalHours,
-        allowIncompatible: auto.allowIncompatible,
-        lastCheckAt: st.lastCheckAt || null,
+        install:auto.install, startHour:auto.startHour, endHour:auto.endHour,
+        notice:st.pendingRecovery ? '上次更新未完成，请先检查原容器与备份' : (st.notice || ''),
+        lastCheckAt: manifest.fetchedAt || null,
         lastAutoCheckAt: st.lastAutoCheckAt || null,
         lastRun: st.lastRun || null,
         nextAutoCheckAt:
@@ -309,7 +305,7 @@ export function createUpdater({ container, worlds, sysctl, log, broadcast = () =
       job: { ...job }
     };
 
-    if (!force) saveState({ lastCheckAt: Date.now() });
+    if (!manifest.stale && st.lastCheckAt !== manifest.fetchedAt) saveState({lastCheckAt:manifest.fetchedAt});
     return info;
   }
 
@@ -335,279 +331,113 @@ export function createUpdater({ container, worlds, sysctl, log, broadcast = () =
     // 注意不能优先挑 release：ViaVersion / ViaFabric 的最新构建经常只有快照，
     // 混用 release 的 ViaBackwards 与快照版 ViaVersion 会因为方法签名不一致在进服后崩溃。
     const sorted = [...list].sort((a, b) => String(b.date_published || '').localeCompare(String(a.date_published || '')));
-    const v = sorted[0];
+    const v = slug === 'fabric-api' ? (sorted.find(entry => entry.version_type === 'release') || sorted[0]) : sorted[0];
     const file = (v.files || []).find((f) => f.primary) || (v.files || [])[0];
     if (!file?.url || !file?.filename) return null;
     if (!/^[A-Za-z0-9._+-]+\.jar$/.test(file.filename)) throw new Error(`模组文件名不合法: ${file.filename}`);
-    return { slug, version: v.version_number, filename: file.filename, url: file.url, size: file.size || 0 };
+    return { slug, version: v.version_number, filename: file.filename, url: file.url, size: file.size || 0, hash:file.hashes?.sha512 };
   }
 
-  async function downloadToTmp(url, filename) {
-    await fsp.mkdir(TMP_DIR, { recursive: true });
-    const tmp = path.join(TMP_DIR, `${Date.now()}-${process.pid}-${filename}`);
-    const res = await fetch(url, {
-      headers: { 'User-Agent': UA },
-      signal: AbortSignal.timeout(600000),
-      redirect: 'follow'
-    });
-    if (!res.ok || !res.body) throw new Error(`下载失败 HTTP ${res.status}`);
-    await pipeline(Readable.fromWeb(res.body), fs.createWriteStream(tmp));
-    const st = await fsp.stat(tmp);
-    if (!st.size) throw new Error('下载到的文件是空的');
-    return { tmp, size: st.size };
-  }
-
-  /** 如果 mods 里有 Via 系列模组，按目标版本从 Modrinth 替换成对应新 jar */
-  async function syncViaMods(targetVersion, { strict = false } = {}) {
-    const mods = await worlds.listMods().catch(() => []);
-    const installed = {
-      viafabric: mods.filter((f) => /^ViaFabric.*\.jar$/i.test(f)),
-      viaversion: mods.filter((f) => /^ViaVersion.*\.jar$/i.test(f)),
-      viabackwards: mods.filter((f) => /^ViaBackwards.*\.jar$/i.test(f))
-    };
-    if (!installed.viafabric.length && !installed.viaversion.length && !installed.viabackwards.length) return [];
-
-    const updated = [];
-    for (const [slug, files] of Object.entries(installed)) {
-      if (!files.length) continue;
-      try {
-        const v = await fetchViaVersion(slug, targetVersion);
-        if (!v) {
-          if (strict) throw new Error(`Modrinth 上还没有适配 ${targetVersion} 的 ${slug}，已中止更新（避免协议桥接失效）`);
-          log(`⚠️ Modrinth 上还没有适配 ${targetVersion} 的 ${slug}，保留旧模组`);
-          continue;
-        }
-        // 已经是同一个文件名就不重复下载
-        if (files.includes(v.filename)) {
-          log(`🧩 ${v.filename} 已适配 ${targetVersion}`);
-          continue;
-        }
-        const { tmp, size } = await downloadToTmp(v.url, v.filename);
-        try {
-          await worlds.removeMods(files);
-          await worlds.putFile(`/data/mods/${v.filename}`, tmp);
-          updated.push({ slug, version: v.version, filename: v.filename, size });
-          log(`🧩 ${slug} 已同步到 ${v.version}（${v.filename}，${worlds.fmtSize(size)}）`);
-        } finally {
-          await fsp.rm(tmp, { force: true }).catch(() => {});
-        }
-      } catch (err) {
-        if (strict) throw err;
-        log(`⚠️ 同步 ${slug} 失败（不影响更新流程）: ${err.message}`);
-      }
-    }
-    return updated;
-  }
-
-  /* ------------------------------ 更新流程 ------------------------------ */
-
-  async function rollbackUpdate({ bakName, backupFile, startedNew, newContainerCreated, oldVersion, viaTouched = false }) {
-    log('♻️  开始回滚更新…');
-    if (bakName) {
-      // 新容器已经创建才需要先删掉它；绝不能在旧容器还叫原名的时侯 rm -f container
-      if (newContainerCreated) await run('docker', ['rm', '-f', container]);
-      const ren = await run('docker', ['rename', bakName, container]);
-      if (!ren.ok) log(`❌ 回滚改名失败，请手工执行：docker rename ${bakName} ${container}`);
-      // 如果新版本已经启动过（可能升级了存档格式），恢复更新前备份
-      if (backupFile && startedNew) {
-        try {
-          await worlds.restoreBackup(backupFile);
-          log(`♻️  已恢复更新前存档备份 ${backupFile}`);
-        } catch (err) {
-          log(`⚠️ 回滚存档失败: ${err.message}`);
-        }
-      }
-    }
-    // 更新过程中可能换过 Via 模组，回滚时尽量同步回旧版本对应的模组
-    if (viaTouched && oldVersion) {
-      await syncViaMods(oldVersion).catch((e) => log(`⚠️ 回滚同步 Via 模组失败: ${e.message}`));
-    }
-    // 启动旧容器
+  async function downloadToTmp({url,filename,hash,size}) {
+    if (new URL(url).protocol !== 'https:' || !/^[a-f0-9]{128}$/i.test(hash)) throw Error('模组来源或校验值不完整');
+    await fsp.mkdir(TMP_DIR,{recursive:true});
+    const tmp = path.join(TMP_DIR, Date.now() + '-' + process.pid + '-' + filename);
     try {
-      await sysctl.startServer();
-      const ready = await sysctl.waitReady({ timeoutMs: 240000 });
-      sendToBot({ t: 'resumeReconnect' });
-      log(ready ? '♻️  已回滚，旧版本服务器恢复运行' : '⚠️ 已回滚，但旧版本服务器等待就绪超时');
-      return ready;
-    } catch (err) {
-      log(`❌ 回滚后启动旧服务器失败: ${err.message}`);
-      return false;
-    }
+      const res = await fetch(url,{headers:{'User-Agent':UA},signal:AbortSignal.timeout(180000)});
+      if (!res.ok || !res.body) throw Error('模组下载失败 HTTP ' + res.status);
+      const digest = createHash('sha512');
+      let bytes = 0;
+      await pipeline(Readable.fromWeb(res.body),async function* (chunks) {
+        for await (const chunk of chunks) {
+          bytes += chunk.length;
+          if (bytes > size) throw Error(filename + ' 大小异常');
+          digest.update(chunk);
+          yield chunk;
+        }
+      }, fs.createWriteStream(tmp,{flags:'wx',mode:0o600}));
+      if (bytes !== size || digest.digest('hex') !== hash.toLowerCase()) throw Error(filename + ' 校验不符');
+      return tmp;
+    } catch (e) { await fsp.rm(tmp,{force:true}); throw e; }
+  }
+
+  // 先下载整组文件并核验哈希，全部准备好以后才允许停服。
+  async function stageMods(version, mods, auto) {
+    const groups = {
+      viafabric: /^ViaFabric.*\.jar$/i, viaversion: /^ViaVersion.*\.jar$/i,
+      viabackwards: /^ViaBackwards.*\.jar$/i, 'fabric-api': /^fabric-api-.*\.jar$/i
+    };
+    const staged = [];
+    const cleanup = async () => { for (const item of staged) await fsp.rm(item.tmp, {force:true}); };
+    try {
+      if (auto && mods.some(f => !Object.values(groups).some(re => re.test(f))))
+        throw Error('存在未验证兼容性的第三方模组，仅提示更新');
+      for (const [slug, re] of Object.entries(groups)) {
+        const files = mods.filter(name => re.test(name));
+        if (!files.length) continue;
+        const v = await fetchViaVersion(slug, version);
+        if (!v || !v.hash || !v.size) throw Error(slug + ' 暂无可校验的目标版本');
+        const tmp = await downloadToTmp(v);
+        staged.push({...v, files, tmp});
+      }
+      return {
+        cleanup,
+        names: staged.map(item => item.filename),
+        async apply() {
+          for (const item of staged) {
+            await worlds.putFile('/data/mods/' + item.filename, item.tmp);
+            await worlds.removeMods(item.files.filter(name => name !== item.filename));
+          }
+        }
+      };
+    } catch (error) { await cleanup(); throw error; }
   }
 
   async function doUpdate(version, opts = {}) {
+    const auto = !!opts.auto;
     const reason = opts.reason || '手动更新';
-    const force = !!opts.force;
-    const manifest = await fetchManifest({ force: true });
-    if (!manifest.versions.some((v) => v.id === version)) throw new Error(`未知的正式版本 ${version}`);
+    const manifest = await fetchManifest({force:true});
+    if (manifest.stale || !manifest.versions.some(v => v.id === version)) throw Error('未能从在线清单确认目标版本');
     const ci = await containerInfo();
-    if (!ci.exists) throw new Error(`找不到容器 ${container}`);
-    if (ci.version === version && !opts.reinstall) return { skipped: true, message: `已经是 ${version}，无需更新` };
-
-    const modsNow = await worlds.listMods().catch(() => []);
-    const comp = compatibility(version, modsNow);
-    if (!comp.supported && !force) {
-      throw new Error(`bot 还不能连接 ${version}（${comp.reason}），已跳过自动更新。如确认要升级，请在页面手动强制更新`);
-    }
-
-    const same = ci.version === version;
-    log(`🔄 开始${reason}：Minecraft 服务端 ${same ? `重新部署 ${version}` : `${ci.version || '?'} → ${version}`}`);
-    broadcast({ type: 'toast', level: 'info', text: same ? `开始重新部署服务端 ${version}…` : `开始更新服务端 ${ci.version || '?'} → ${version}…` });
-
-    let bakName = null;
-    let backupFile = null;
-    let startedNew = false;
-    let newContainerCreated = false;
-    let oldStopped = false;
-    let viaTouched = false;
-
+    if (!ci.exists) throw Error('未找到游戏容器');
+    if (ci.version === version && !opts.reinstall) return {skipped:true, message:'已是目标版本'};
+    if (auto && !newerRelease(manifest,ci.version,version)) throw Error('无法确认是更高的正式版');
+    const mods = await worlds.listMods();
+    const comp = compatibility(version,mods);
+    if (!comp.supported && (auto || !opts.force)) throw Error('机器人不兼容该版本');
+    const info = {from:ci.version,to:version,reason};
+    const phase = (name,message) => {
+      job.phase = name;
+      job.message = message;
+      log('🔄 ' + message);
+    };
+    const progress = details => {
+      Object.assign(info, details);
+      saveState({pendingRecovery:{...info, at:Date.now()}});
+      if (readState().pendingRecovery?.priorName !== info.priorName) throw Error('无法保存回滚信息，已暂停更新');
+    };
     try {
-      job.phase = 'stop';
-      job.message = '正在暂停 bot 并保存、停止服务器…';
-      await parkBot('服务端正在更新');
-      await sysctl.stopServer();
-      oldStopped = true;
-
-      job.phase = 'backup';
-      job.message = '正在备份当前存档…';
-      const level = await worlds.getLevelName();
-      const backup = await worlds.backupWorld(level, { tag: `pre-update-${version}` });
-      backupFile = backup.file;
-
-      job.phase = 'via';
-      job.message = '正在同步 ViaFabric / ViaVersion / ViaBackwards 模组…';
-      const modsBefore = await worlds.listMods().catch(() => []);
-      viaTouched = modsBefore.some((f) => /^Via/i.test(f));
-      const viaUpdated = await syncViaMods(version, { strict: viaTouched });
-
-      job.phase = 'recreate';
-      job.message = `正在重建容器（VERSION=${version}）…`;
-      bakName = `${container}.bak-${Math.floor(Date.now() / 1000)}`;
-      const ren = await run('docker', ['rename', container, bakName]);
-      if (!ren.ok) throw new Error(`重命名旧容器失败: ${ren.stderr.trim().slice(0, 200)}`);
-
-      const args = buildRunArgs(ci.raw, { name: container, env: { VERSION: version } });
-      const created = await run('docker', args, { timeout: 600000 });
-      if (!created.ok) throw new Error(`创建新容器失败: ${created.stderr.trim().slice(0, 300)}`);
-      newContainerCreated = true;
-      startedNew = true;
-
-      job.phase = 'starting';
-      job.message = `等待服务器 ${version} 启动（首次可能下载服务端 jar，约 1~3 分钟）…`;
-      await sleep(8000);
-      const st = await sysctl.status();
-      if (!st.running) {
-        const logs = await run('docker', ['logs', '--tail', '50', container], { timeout: 20000 });
-        throw new Error(`新容器启动后立即退出：\n${(logs.stdout + logs.stderr).slice(-1200)}`);
-      }
-      const ready = await sysctl.waitReady({ timeoutMs: 360000 });
-      if (!ready) {
-        const logs = await run('docker', ['logs', '--tail', '60', container], { timeout: 20000 });
-        throw new Error(`等待新版本服务器就绪超时：\n${(logs.stdout + logs.stderr).slice(-1200)}`);
-      }
-
-      // 成功：同步 bot 协议版本
-      let botVersion = null;
-      let warning = null;
-      if (comp.supported) {
-        const cfg = getConfig();
-        if (cfg.server?.version !== comp.botVersion) {
-          const old = cfg.server?.version;
-          cfg.server = cfg.server || {};
-          cfg.server.version = comp.botVersion;
-          saveConfig(cfg);
-          botVersion = comp.botVersion;
-          log(`⚙️ 已把 bot 的 server.version ${old} → ${comp.botVersion}（${version} 提供同一协议 ${comp.protocol}）`);
-        } else {
-          botVersion = cfg.server.version;
-        }
-        sendToBot({ t: 'applyConfig', patch: { server: { version: comp.botVersion } } });
-      } else {
-        warning = `bot 暂时不支持 ${version}（${comp.reason}），AI 角色可能无法进入游戏`;
-        log(`⚠️ ${warning}`);
-      }
-      sendToBot({ t: 'resumeReconnect' });
-
-      // 清理旧备份容器，只保留最近 2 个
-      await cleanupBakContainers().catch(() => {});
-
-      const st2 = readState();
-      saveState({
-        lastRun: {
-          at: Date.now(),
-          from: ci.version || null,
-          to: version,
-          ok: true,
-          reason,
-          backupFile,
-          botVersion,
-          warning
-        },
-        lastAutoCheckAt: opts.auto ? Date.now() : st2.lastAutoCheckAt
+      phase('prepare','正在检查在线玩家、模组版本和文件校验值');
+      const result = await deployRelease({
+        ci, version, auto, botVersion:comp.botVersion, run, worlds, sysctl,
+        getConfig, saveConfig, inspect:containerInfo, botState, stopBot, startBot, checkBot,
+        stage:() => stageMods(version,mods,auto), phase, log, progress
       });
-      await pollServer();
-
-      const msg = same
-        ? `服务端 ${version} 已重新部署${botVersion ? `，bot 协议版本 ${botVersion}` : ''}${warning ? `（${warning}）` : ''}`
-        : `服务端已更新 ${ci.version || '?'} → ${version}${botVersion ? `，bot 协议版本 ${botVersion}` : ''}${warning ? `（${warning}）` : ''}`;
-      log(`✅ ${msg}`);
-      broadcast({ type: 'toast', level: 'ok', text: msg });
-      return {
-        updated: true,
-        from: ci.version || null,
-        to: version,
-        backupFile,
-        botVersion,
-        viaUpdated,
-        warning
-      };
+      const message = '已验证服务端 ' + version + (result.verifiedBot ? '，机器人已稳定在线' : '，机器人保持停用');
+      saveState({lastRun:{...info,...result,ok:true,at:Date.now()},pendingRecovery:null,notice:message,pendingVersion:null});
+      log('✅ ' + message);
+      broadcast({type:'toast',level:'ok',text:message});
+      return {updated:true,...info,...result,message};
     } catch (err) {
-      log(`❌ 更新服务端失败: ${err.message}`);
-      job.phase = 'rollback';
-      job.message = '更新失败，正在回滚…';
-      try {
-        if (oldStopped || bakName || newContainerCreated) {
-          await rollbackUpdate({ bakName, backupFile, startedNew, newContainerCreated, oldVersion: ci.version, viaTouched });
-        } else {
-          sendToBot({ t: 'resumeReconnect' });
-        }
-      } catch (e2) {
-        log(`❌ 回滚过程出错: ${e2.message}`);
-      }
-      saveState({
-        lastRun: {
-          at: Date.now(),
-          from: ci.version || null,
-          to: version,
-          ok: false,
-          reason,
-          error: err.message,
-          backupFile
-        }
-      });
-      await pollServer().catch(() => {});
-      broadcast({ type: 'toast', level: 'err', text: `更新失败，已尝试回滚：${err.message}` });
+      const error = err.message + (err.recovered ? '（已回退）' : '');
+      saveState({lastRun:{...info,ok:false,at:Date.now(),error},
+        ...(err.recoveryRequired ? {pendingRecovery: {...info,error,at:Date.now()}} : {pendingRecovery:null})});
+      broadcast({type:'toast',level:'err',text:error});
       throw err;
-    }
-  }
-
-  async function cleanupBakContainers(keep = 2) {
-    const r = await run('docker', ['ps', '-a', '--format', '{{.Names}}']);
-    if (!r.ok) return;
-    const prefix = `${container}.bak-`;
-    const list = r.stdout
-      .split('\n')
-      .map((s) => s.trim())
-      .filter((n) => n.startsWith(prefix))
-      .sort()
-      .reverse();
-    for (const name of list.slice(keep)) {
-      await run('docker', ['rm', '-f', name]);
-      log(`🧹 已清理旧备份容器 ${name}`);
-    }
+    } finally { await pollServer().catch(() => {}); }
   }
 
   async function runUpdate(version, opts = {}) {
+    if (readState().pendingRecovery) throw Error('上次更新尚未完成恢复，请检查备份后再试');
     if (job.running) throw new Error('更新正在进行中，请稍候');
     return exclusive(async () => {
       job = {
@@ -640,48 +470,41 @@ export function createUpdater({ container, worlds, sysctl, log, broadcast = () =
       const auto = getAutoConfig();
       if (!auto.enabled) return;
       const st = readState();
+      if (st.pendingRecovery) return;
       const now = Date.now();
-      if (st.lastAutoCheckAt && now - st.lastAutoCheckAt < auto.intervalHours * 3600 * 1000) return;
-
-      let info;
+      const due = !st.lastAutoCheckAt || now - st.lastAutoCheckAt >= auto.intervalHours * 3600_000;
+      let target = st.pendingVersion;
+      if (due) {
+        const info = await check({force:true});
+        if (info.manifestStale) throw Error('清单网络不可用，未执行自动安装');
+        target = info.exists && info.updateAvailable && info.latestCheck.supported ? info.latestRelease : null;
+        saveState({ lastAutoCheckAt:now, pendingVersion:target,
+          notice:target ? ('发现 ' + target + (auto.install ? '，等待维护时段' : '，等待手动安装')) :
+            !info.exists ? '容器不存在' : info.updateAvailable ? '机器人暂不兼容，已跳过' : '已是最新正式版' });
+        if (target) broadcast({type:'toast',level:'info',text:'发现 Minecraft 正式版 ' + target});
+      }
+      if (!target || !auto.install || !inWindow(auto)) return;
+      if (st.failedAt && now - st.failedAt < 12 * 3600_000 && st.failedVersion === target) return;
+      const bot = botState();
+      const status = await sysctl.status();
+      const players = status.running && !bot.busy && !bot.queue ? await sysctl.players() : null;
+      if (!onlyBotOrEmpty(players, bot.online ? bot.username : null)) {
+        saveState({ notice: '等待服务器运行、机器人空闲且没有其他玩家' });
+        return;
+      }
       try {
-        info = await check({ force: true });
+        const r = await runUpdate(target, {auto:true, reason:'定时更新'});
+        if (r.skipped) saveState({pendingVersion:null,notice:r.message});
       } catch (err) {
-        log(`⚠️ 自动更新检查失败: ${err.message}`);
-        return;
+        if (/还在进行|玩家在线|机器人忙碌/.test(err.message)) return;
+        saveState({notice:err.message,failedAt:Date.now(),failedVersion:target});
+        log('⚠️ 自动更新已暂停 ' + err.message);
       }
-      if (!info.exists) return;
-      if (!info.updateAvailable) {
-        saveState({ lastAutoCheckAt: now });
-        return;
-      }
-
-      const target = info.latestRelease;
-      const modsNow = await worlds.listMods().catch(() => []);
-      const comp = compatibility(target, modsNow);
-      if (!comp.supported && !auto.allowIncompatible) {
-        const key = `${target}`;
-        if (lastAutoLogKey !== key) {
-          lastAutoLogKey = key;
-          log(`ℹ️ 有新版 ${target}，但 bot 暂不支持（${comp.reason}），自动更新跳过；可在「系统」页手动强制更新`);
-          broadcast({ type: 'toast', level: 'warn', text: `发现新版 ${target}，但 bot 暂不支持，自动更新已跳过` });
-        }
-        saveState({ lastAutoCheckAt: now, notifiedUpdateVersion: target });
-        return;
-      }
-
-      log(`🔄 自动更新：发现新版 ${target}（当前 ${info.currentVersion}），开始更新…`);
-      try {
-        await runUpdate(target, { force: !!auto.allowIncompatible, reason: '自动更新', auto: true });
-      } catch (err) {
-        if (/还在进行/.test(err.message)) return; // 服务器正忙，下个周期再试
-        log(`⚠️ 自动更新失败: ${err.message}`);
-        saveState({ lastAutoCheckAt: Date.now(), notifiedUpdateVersion: target });
-      }
-    } finally {
-      autoTicking = false;
-    }
+    } catch (err) {
+      saveState({notice:'检查暂时失败，稍后重试'});
+      log('⚠️ 自动检查失败 ' + err.message);
+    } finally { autoTicking = false; }
   }
 
-  return { check, runUpdate, autoTick, compatibility, hasViaBridge, currentJob: () => ({ ...job }), fetchManifest };
+  return { checkPending: () => !!readState().pendingRecovery, check, runUpdate, autoTick, compatibility, hasViaBridge, currentJob: () => ({ ...job }), fetchManifest };
 }

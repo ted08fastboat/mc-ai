@@ -1,6 +1,13 @@
 import fs from 'node:fs';
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+function delay(ms, signal) {
+  return new Promise((resolve, reject) => {
+    signal?.throwIfAborted();
+    const stop = () => { clearTimeout(timer); reject(signal.reason); };
+    const timer = setTimeout(() => { signal?.removeEventListener('abort',stop); resolve(); }, ms);
+    signal?.addEventListener('abort',stop,{once:true});
+  });
+}
 
 /**
  * 读取 API Key。优先级：config.apiKey > 环境变量 > 凭证文件。
@@ -63,6 +70,7 @@ export class LLM {
     let lastErr;
 
     for (let attempt = 0; attempt < 3; attempt++) {
+      opts.signal?.throwIfAborted();
       const ctrl = new AbortController();
       const timer = setTimeout(() => ctrl.abort(), this.cfg.timeoutMs ?? 90000);
       try {
@@ -73,11 +81,10 @@ export class LLM {
             Authorization: 'Bearer ' + this.key
           },
           body: JSON.stringify(body),
-          signal: ctrl.signal
+          signal: opts.signal ? AbortSignal.any([ctrl.signal,opts.signal]) : ctrl.signal
         });
-        clearTimeout(timer);
         const text = await res.text();
-        if (!res.ok) throw new Error(`HTTP ${res.status}: ${text.slice(0, 400)}`);
+        if (!res.ok) throw Object.assign(new Error('HTTP ' + res.status), {status:res.status});
 
         const json = JSON.parse(text);
         const usage = json.usage || {};
@@ -92,10 +99,11 @@ export class LLM {
         if (msg.reasoning_content) return msg.reasoning_content;
         throw new Error('模型返回了空内容');
       } catch (err) {
-        clearTimeout(timer);
+        opts.signal?.throwIfAborted();
         lastErr = err;
-        if (attempt < 2) await sleep(900 * (attempt + 1));
-      }
+        if (err.status >= 400 && err.status < 500 && ![408,429].includes(err.status)) break;
+        if (attempt < 2) await delay(900 * (attempt + 1),opts.signal);
+      } finally { clearTimeout(timer); }
     }
     throw new Error('LLM 调用失败: ' + lastErr.message);
   }

@@ -6,7 +6,9 @@
   "description": "AI-controlled Minecraft character (mineflayer + LLM)",
   "main": "src/index.js",
   "scripts": {
-    "start": "node src/index.js"
+    "start": "node src/index.js",
+    "panel": "node src/panel.js",
+    "test": "node --test test/*.test.mjs"
   },
   "dependencies": {
     "minecraft-data": "^3.117.0",

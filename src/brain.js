@@ -31,7 +31,7 @@ ${skillCatalog()}
 1. 名称一律使用 Minecraft 英文 ID：方块用 oak_log / stone / iron_ore / crafting_table / furnace；物品用 oak_planks / stick / wooden_pickaxe / stone_pickaxe / bread / cooked_beef。不要用中文名或中文拼音。
 2. 挖方块用 mine_block，参数 block 和 count。它会自动寻路、换工具、拾取掉落物。
 3. 要挖石头/矿石前，先确认自己有镐子。没有就 craft 一个 wooden_pickaxe（需要 3 个 oak_planks + 2 个 stick）。没有木板就先 mine_block oak_log。
-4. 合成需要工作台时，craft 会自动找附近的工作台；如果提示没有工作台，先用 place_block 放一个 crafting_table。
+4. 多步合成先用 plan_craft 查实际缺料和批次，craft 按成品数量执行，能用现有原木自动制作基础木板和木棍。合成需要工作台时，craft 会自动找附近的工作台；如果提示没有工作台，先用 place_block 放一个 crafting_table。
 5. 生命值低或饥饿值低时，优先 eat；有敌对生物且打不过就 flee。
 6. 战斗用 attack，参数 target 是生物英文名（zombie / skeleton / cow / pig / sheep）。
 7. 玩家让你去某个地方或跟着他时，用 goto / goto_player / follow_player。
@@ -65,7 +65,9 @@ export class Brain {
     this.lastSayAt = 0;
     this.lastAckAt = 0;
     this.disposed = false;
-    this._cancelWaiters = new Set();
+    this.action = null;
+    this.taskController = null;
+    this.deadline = Infinity;
   }
 
   /** 重置单个任务的取消状态 */
@@ -73,16 +75,27 @@ export class Brain {
     this.cancelled = false;
   }
 
-  _waitCancelled() {
-    return new Promise((resolve) => {
-      if (this.cancelled || this.disposed) return resolve();
-      this._cancelWaiters.add(resolve);
-    });
+  _wakeCancelWaiters() {
+    this.taskController?.abort();
+    this.action?.abort();
   }
 
-  _wakeCancelWaiters() {
-    for (const resolve of this._cancelWaiters) resolve();
-    this._cancelWaiters.clear();
+  async runManual(name, args = {}, background = false) {
+    if (this.disposed || !this.bot?.entity) throw Error('机器人未进服');
+    if (this.busy || this.action) throw Error('正在执行任务，请先中断或等待完成');
+    this.busy = true;
+    this.background = background;
+    this._resetTaskCancel();
+    try {
+      const result = await this.execute(name,args);
+      if (result === null) throw Error('动作已取消');
+      if (/^动作 .* 失败|^错误/.test(result)) throw Error(result);
+      return result;
+    } finally {
+      this.busy = false;
+      this.background = false;
+      if (this.queue.length && !this.disposed) this.runLoop();
+    }
   }
 
   /** 永久废弃（bot 断开/重建时调用）：取消当前任务和队列，防止旧任务继续跑 */
@@ -119,6 +132,7 @@ export class Brain {
       return;
     }
 
+    if (this.background) this.interrupt({clearQueue:false});
     const agent = this.cfg.agent || {};
     const maxQueue = Math.max(1, Number(agent.maxQueue) || 6);
     // 队列满时丢掉最旧的待处理指令，避免十几分钟前的旧消息拖慢/污染当前对话
@@ -143,23 +157,19 @@ export class Brain {
     this.runLoop();
   }
 
-  interrupt() {
+  interrupt({clearQueue = true} = {}) {
     if (this.disposed) return;
     const hadTask = this.busy || this.queue.length > 0;
     this.cancelled = true;
-    this.queue = [];
-    try {
-      stopMovement(this.bot);
-    } catch {
-      /* ignore */
-    }
+    if (clearQueue) this.queue = [];
+    try { stopMovement(this.bot); } catch {}
     this._wakeCancelWaiters();
     if (hadTask) this.log('⏹ 任务被中断');
   }
 
   say(text) {
     const msg = String(text || '').trim().slice(0, 200);
-    if (!msg || !this.bot) return;
+    if (!msg || !this.bot || (!this.cfg.bot.allowServerCommands && /(^|[\r\n])\s*\//.test(msg))) return;
     const now = Date.now();
     if (now - this.lastSayAt < 1500) return; // 防刷屏
     this.lastSayAt = now;
@@ -199,12 +209,36 @@ export class Brain {
     }
   }
 
-  async runTask({ speaker, text }) {
+  async runTask(task) {
+    const maxMs = Math.max(20, Number(this.cfg.agent?.maxTaskSeconds) || 120) * 1000;
+    const ctrl = new AbortController();
+    this.taskController = ctrl;
+    this.deadline = Date.now() + maxMs;
+    const timer = setTimeout(() => {
+      ctrl.abort();
+      this.action?.abort();
+      stopMovement(this.bot);
+    }, maxMs);
+    try {
+      await this.think(task, ctrl.signal);
+    } finally {
+      clearTimeout(timer);
+      if (!this.cancelled && !this.disposed && (ctrl.signal.aborted || Date.now() >= this.deadline)) {
+        this.log('⏱ 任务达到时间上限，动作已中止');
+        this.say('任务超时了，我先停下。');
+      }
+      this.taskController = null;
+      this.deadline = Infinity;
+      this.currentTask = null;
+    }
+  }
+
+  async think({ speaker, text }, signal) {
     const agent = this.cfg.agent || {};
     const maxSteps = Number(agent.maxSteps) || 50;
     const maxHistoryMessages = Number(agent.maxHistoryMessages) || 24;
     const stepDelayMs = Number(agent.stepDelayMs) || 0;
-    const maxTaskMs = Math.max(20, Number(agent.maxTaskSeconds) || 120) * 1000;
+    const failures = new Map();
     this.log(`🤖 开始任务: "${text}"（来自 ${speaker}）`);
 
     let history = [];
@@ -220,11 +254,7 @@ export class Brain {
         this.log('⚠️ bot 不在游戏中，任务中止');
         return;
       }
-      if (Date.now() - startedAt > maxTaskMs) {
-        this.log(`⏱ 任务超时（超过 ${Math.round(maxTaskMs / 1000)}s），先停下`);
-        this.say('这个任务有点久，我先停一下，等下再继续～');
-        return;
-      }
+      if (signal.aborted || Date.now() >= this.deadline) return;
 
       this.currentTask = { command: text, step, maxSteps, lastAction };
 
@@ -253,9 +283,10 @@ export class Brain {
 
       let raw;
       try {
-        raw = await this.llm.chat(messages);
+        raw = await this.llm.chat(messages, {signal});
+        if (signal.aborted || Date.now() >= this.deadline) return;
       } catch (err) {
-        if (this.cancelled || this.disposed) return;
+        if (this.cancelled || this.disposed || signal.aborted) return;
         this.log(`❌ LLM 调用失败: ${err.message}`);
         this.say('我脑子卡住了，稍后再试。');
         return;
@@ -289,7 +320,22 @@ export class Brain {
       }
 
       // 执行
-      const observation = await this.execute(skillName, action.args || {});
+      const args = action.args || {};
+      const key = JSON.stringify([skillName,args.item,args.block,args.target,args.player,args.x,args.y,args.z]);
+      if ((failures.get(key) || 0) >= 2) {
+        this.log('两次尝试均无进展，已阻止重复动作 ' + skillName);
+        this.say('试了两次都没有进展，我先停下。');
+        return;
+      }
+      let observation = await this.execute(skillName, args);
+      if (signal.aborted || Date.now() >= this.deadline) return;
+      if (/^错误|失败|没有掉落物|未捡到|未确认|没有增加|没能|没找到|无法到达|^附近.*没有/.test(observation || '')) {
+        const n = (failures.get(key) || 0) + 1;
+        failures.set(key,n);
+        if (n >= 2) observation += '。这个动作没有进展，请调整目标、补充材料或结束并说明原因。';
+      } else if (['mine_block','gather','pick_up_items','craft','place_block','take_item','goto','goto_player'].includes(skillName)) {
+        failures.clear();
+      }
       if (observation == null || this.cancelled || this.disposed) {
         if (!this.disposed) this.log('⏹ 任务已取消');
         return;
@@ -303,7 +349,10 @@ export class Brain {
       // 控制上下文长度，保留最近的若干轮
       while (history.length > (maxHistoryMessages || 24)) history.splice(0, 2);
 
-      if (stepDelayMs) await sleep(stepDelayMs);
+      if (stepDelayMs) {
+        const until = Math.min(Date.now()+stepDelayMs,this.deadline);
+        while (!signal.aborted && Date.now()<until) await sleep(Math.min(100,until-Date.now()));
+      }
     }
 
     this.log('⏰ 达到最大步数，任务结束');
@@ -312,37 +361,40 @@ export class Brain {
 
   async execute(skillName, args) {
     if (this.cancelled || this.disposed || !this.bot) return null;
+    if (this.action || Date.now() >= this.deadline || this.taskController?.signal.aborted) return null;
+    if (!Object.hasOwn(SKILLS,skillName)) return '错误：没有这个动作 ' + skillName;
     const skill = SKILLS[skillName];
-    if (!skill) {
-      return `错误：没有 "${skillName}" 这个动作。可用动作：${Object.keys(SKILLS).join(', ')}`;
-    }
-
-    const ctx = { bot: this.bot, cfg: this.cfg, events: this.events, log: this.log };
-    const timeoutMs = skill.timeoutMs || 30000;
-    let timer = null;
-
+    const ctrl = new AbortController();
+    this.action = ctrl;
+    const bot = this.bot;
+    const timeoutMs = Math.min(skill.timeoutMs || 30000, this.deadline - Date.now());
+    const ctx = { bot, cfg:this.cfg, events:this.events, log:this.log, signal:ctrl.signal };
+    let timer, onAbort;
     try {
-      const cancelPromise = this._waitCancelled().then(() => {
-        throw new Error('__CANCELLED__');
-      });
-      const timeoutPromise = new Promise((_, rej) => {
-        timer = setTimeout(() => {
-          try {
-            stopMovement(this.bot);
-          } catch {
-            /* ignore */
+      const aborted = new Promise((_,reject) => {
+        onAbort = () => {
+          stopMovement(bot);
+          if (skillName === 'gather') {
+            try { Promise.resolve(bot.collectBlock?.cancelTask()).catch(() => {}); } catch {}
           }
-          rej(new Error(`动作超时（${Math.round(timeoutMs / 1000)}秒）`));
-        }, timeoutMs);
+          reject(ctrl.signal.reason);
+        };
+        ctrl.signal.addEventListener('abort',onAbort,{once:true});
+        timer = setTimeout(() => ctrl.abort(Error('动作超时')), Math.max(1,timeoutMs));
       });
-      const skillPromise = Promise.resolve().then(() => skill.run(ctx, args));
-      const result = await Promise.race([skillPromise, cancelPromise, timeoutPromise]);
+      const running = Promise.resolve().then(() => {
+        ctrl.signal.throwIfAborted();
+        return skill.run(ctx,args);
+      });
+      const result = await Promise.race([running,aborted]);
       return typeof result === 'string' ? result : JSON.stringify(result);
     } catch (err) {
-      if (err?.message === '__CANCELLED__' || this.cancelled || this.disposed) return null;
-      return `动作 ${skillName} 失败：${err.message}`;
+      if (this.cancelled || this.disposed || this.taskController?.signal.aborted) return null;
+      return '动作 ' + skillName + ' 失败：' + err.message;
     } finally {
-      if (timer) clearTimeout(timer);
+      clearTimeout(timer);
+      ctrl.signal.removeEventListener('abort',onAbort);
+      if (this.action === ctrl) this.action = null;
     }
   }
 }

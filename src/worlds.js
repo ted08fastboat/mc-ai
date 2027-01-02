@@ -121,6 +121,7 @@ export function createWorlds({ container, log = () => {} }) {
 
   async function getLevelName() {
     const r = await shIn(`sed -n 's/^level-name=//p' /data/server.properties 2>/dev/null | head -n 1`);
+    if (!r.ok) throw Error('读取存档名称失败');
     const name = r.stdout.trim();
     return name || 'world';
   }
@@ -207,13 +208,13 @@ done
 
   async function dirExists(name) {
     const n = safeWorldName(name);
-    const r = await shIn(`[ -e /data/${n} ] && echo yes || echo no`);
+    const r = await shIn(`[ -e "/data/${n}" ] && echo yes || echo no`);
     return r.stdout.trim() === 'yes';
   }
 
   async function assertWorld(name) {
     const n = safeWorldName(name);
-    const r = await shIn(`[ -f /data/${n}/level.dat ] && echo yes || echo no`);
+    const r = await shIn(`[ -f "/data/${n}/level.dat" ] && echo yes || echo no`);
     if (r.stdout.trim() !== 'yes') throw new Error(`找不到存档 ${n}（没有 level.dat）`);
     return n;
   }
@@ -274,22 +275,21 @@ done
     const target = `${BACKUP_DIR}/${file}`;
 
     let savesFreezed = false;
-    if (ci.running) {
-      const off = await run('docker', ['exec', container, 'rcon-cli', 'save-off'], { timeout: 15000 });
-      const save = await run('docker', ['exec', container, 'rcon-cli', 'save-all', 'flush'], { timeout: 30000 });
-      if (off.ok || save.ok) {
-        savesFreezed = true;
-        await new Promise((r) => setTimeout(r, 800));
-      }
-    }
     try {
+      if (ci.running) {
+        const off = await run('docker', ['exec', container, 'rcon-cli', 'save-off'], { timeout: 15000 });
+        if (!off.ok || /unknown command|already|failed|error/i.test(off.stdout)) throw Error('未能确认暂停自动保存，已中止备份');
+        savesFreezed = true;
+        const save = await run('docker', ['exec', container, 'rcon-cli', 'save-all', 'flush'], { timeout: 30000 });
+        if (!save.ok || /unknown command|failed|error/i.test(save.stdout)) throw Error('存档刷盘失败，已中止备份');
+      }
       const script =
         `set -e; cd /data; [ -f "${name}/level.dat" ] || { echo MISSING; exit 3; }; ` +
-        `tar czf "${target}" "${name}" 2>/dev/null; ` +
+        `tar czf "${target}.part" -- "${name}"; tar tzf "${target}.part" >/dev/null; mv "${target}.part" "${target}"; ` +
         `chown ${ci.uid}:${ci.gid} "${target}"; stat -c '%s %Y' "${target}"`;
       const r = await shIn(script, { timeout: 600000 });
       if (!r.ok) {
-        await shIn(`rm -f "${target}"`, { timeout: 30000 }).catch(() => {});
+        await shIn(`rm -f "${target}.part"`, { timeout: 30000 }).catch(() => {});
         const why = (r.stderr || r.stdout || r.error || '').trim().slice(-200);
         throw new Error(`备份失败: ${why || 'tar 出错'}`);
       }
@@ -305,7 +305,11 @@ done
       };
     } finally {
       if (savesFreezed) {
-        await run('docker', ['exec', container, 'rcon-cli', 'save-on'], { timeout: 15000 });
+        const on = await run('docker', ['exec', container, 'rcon-cli', 'save-on'], { timeout: 15000 });
+        if (!on.ok || /unknown command|failed|error/i.test(on.stdout)) {
+          log('❌ 未确认恢复自动保存，需要管理员检查服务器');
+          throw Error('未能确认恢复自动保存，请立即检查服务器');
+        }
       }
     }
   }
@@ -322,6 +326,7 @@ done
 
   async function listMods() {
     const r = await shIn(`cd /data/mods 2>/dev/null || exit 0; for f in *.jar; do [ -e "$f" ] || continue; printf '%s\\n' "$f"; done`, { timeout: 30000 });
+    if (!r.ok) throw Error('读取模组列表失败');
     return r.stdout.split('\n').map((s) => s.trim()).filter(Boolean);
   }
 
@@ -465,14 +470,18 @@ printf 'OK\\t%s\\n' "$top"
   async function restoreBackup(raw) {
     const { file, top } = await inspectBackup(raw);
     const ci = await info();
+    if (ci.running) throw Error('恢复备份需要停服');
     await ensureBackupDir();
     const current = await getLevelName();
     const ts = stamp();
     const script =
       `set -e; cd /data; ` +
-      `if [ -e "${top}" ]; then mv "${top}" "${TRASH_DIR}/${top}-pre-restore-${ts}"; fi; ` +
-      `tar --no-same-owner -xzf "${BACKUP_DIR}/${file}" -C /data; ` +
-      `chown -R ${ci.uid}:${ci.gid} "/data/${top}"; echo ok`;
+      `tmp=$(mktemp -d /data/.restore.XXXXXX); ` +
+      `tar --no-same-owner -xzf "${BACKUP_DIR}/${file}" -C "$tmp"; ` +
+      `test -s "$tmp/${top}/level.dat"; chown -R ${ci.uid}:${ci.gid} "$tmp/${top}"; ` +
+      `old="${TRASH_DIR}/${top}-pre-restore-${ts}"; test ! -e "$old"; ` +
+      `if [ -e "${top}" ]; then mv -- "${top}" "$old"; fi; ` +
+      `mv -- "$tmp/${top}" "${top}" || { if [ -e "$old" ]; then mv -- "$old" "${top}"; fi; exit 1; }; rmdir "$tmp" || true; echo ok`;
     const r = await shIn(script, { timeout: 600000 });
     if (!r.ok) {
       const why = (r.stderr || r.stdout || r.error || '').trim().slice(-200);
@@ -483,7 +492,35 @@ printf 'OK\\t%s\\n' "$top"
     return { file, world: top, previous: current, movedToTrash: `${TRASH_DIR}/${top}-pre-restore-${ts}` };
   }
 
+  // 记录实际使用的文件。离线回滚不依赖第三方模组站仍保留原版本。
+  async function snapshotUpdateFiles() {
+    if ((await info()).running) throw Error('必须先停服再制作更新快照');
+    const dir = BACKUP_DIR + '/update-sets/' + stamp() + '-' + process.pid;
+    await shOk(`set -e; umask 077; cd /data; mkdir -p "${BACKUP_DIR}/update-sets"; mkdir "${dir}";
+      test -s server.properties; cp -a server.properties "${dir}/";
+      if [ -d mods ]; then cp -a mods "${dir}/"; fi
+      if [ -d config ]; then cp -a config "${dir}/"; fi
+      touch "${dir}/complete"`, {timeout:300000});
+    return dir;
+  }
+
+  async function restoreUpdateFiles(dir) {
+    if (!/^\/data\/world-backups\/update-sets\/[0-9-]+$/.test(dir) || (await info()).running)
+      throw Error('快照位置或停服状态异常，已中止回滚');
+    await shOk(`set -e; cd /data; test -f "${dir}/complete"; test -s "${dir}/server.properties";
+      tmp=$(mktemp -d /data/.rollback.XXXXXX); cp -a "${dir}/." "$tmp/";
+      mkdir "${dir}/failed";
+      for item in mods config server.properties; do
+        if [ -e "$item" ]; then mv "$item" "${dir}/failed/"; fi
+        if [ -e "$tmp/$item" ]; then mv "$tmp/$item" "$item"; fi
+      done
+      rm -f "$tmp/complete"; rmdir "$tmp"`,{timeout:300000});
+  }
+
   return {
+    inspectBackup,
+    snapshotUpdateFiles,
+    restoreUpdateFiles,
     info,
     list,
     getLevelName,

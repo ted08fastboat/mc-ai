@@ -15,7 +15,7 @@ import armorManager from 'mineflayer-armor-manager';
 import { LLM } from './llm.js';
 import { EventLog, setupEventLog, shortStatus, snapshot } from './state.js';
 import { Brain } from './brain.js';
-import { sleep, runSkill } from './skills.js';
+import { sleep } from './skills.js';
 
 const { pathfinder, Movements } = pathfinderPkg;
 const collectblock = collectBlockPkg.plugin || collectBlockPkg;
@@ -113,7 +113,7 @@ function applyConfigLive(patch) {
   // API Key 是启动时解析并缓存的，改完必须重新解析，否则改了不生效
   try {
     llm.reloadKey();
-    log(`🔑 已应用新配置（${changed.length} 项），LLM Key: ${llm.keyHint}`);
+    log(`🔑 已应用新配置（${changed.length} 项），模型凭证已重新加载`);
   } catch (err) {
     log(`⚠️ 重新加载 LLM Key 失败: ${err.message}`);
   }
@@ -238,7 +238,8 @@ function createBot() {
     if (cfg.bot.requireMention && !mentioned) return;
 
     let text = message.replace(mentionRe, '').trim();
-    if (cfg.bot.chatPrefix && text.startsWith(cfg.bot.chatPrefix)) {
+    if (cfg.bot.chatPrefix) {
+      if (!text.startsWith(cfg.bot.chatPrefix)) return;
       text = text.slice(cfg.bot.chatPrefix.length).trim();
     }
     if (!text) return;
@@ -248,12 +249,15 @@ function createBot() {
   thisBot.on('whisper', (username, message) => {
     if (thisBot !== bot) return;
     if (username === thisBot.username) return;
-    log(`🤫 <${username}> 私聊我: ${message}`);
-    thisBrain.submit(username, message);
+    if (cfg.bot.owners?.length && !cfg.bot.owners.includes(username)) return;
+    const text = String(message || '').trim();
+    if (cfg.bot.chatPrefix && !text.startsWith(cfg.bot.chatPrefix)) return;
+    thisBrain.submit(username, text.slice((cfg.bot.chatPrefix || '').length).trim());
   });
 
   thisBot.on('death', () => {
     if (thisBot !== bot) return;
+    thisBrain.interrupt();
     log('💀 我死了，准备重生');
     thisEvents.push('我死了');
     setTimeout(() => {
@@ -321,50 +325,48 @@ let autoBehaviorTimer = null;
 
 function startAutoBehaviors() {
   if (autoBehaviorTimer) clearInterval(autoBehaviorTimer);
+  let lastPickup = 0, lastFlee = 0, acting = false;
+  const current = bot, agent = brain;
   autoBehaviorTimer = setInterval(async () => {
-    if (!botConnected || !bot?.entity || !brain || brain.disposed) return;
-
-    // 自动吃东西
-    if (cfg.behavior.autoEat && bot.food !== undefined && bot.food < cfg.behavior.autoEatThreshold) {
-      if (brain.busy) return; // 别打断正在执行的任务
-      try {
-        const foods = bot.inventory.items().filter((i) => {
-          try {
-            return bot.registry.foodsByName?.[i.name];
-          } catch {
-            return false;
-          }
-        });
-        if (foods.length) {
-          const food = foods.sort(
-            (a, b) =>
-              (bot.registry.foodsByName[b.name]?.foodPoints || 0) -
-              (bot.registry.foodsByName[a.name]?.foodPoints || 0)
-          )[0];
-          await bot.equip(food, 'hand');
-          await bot.consume();
-          log(`🍖 自动进食: ${food.name}（饥饿 ${Math.round(bot.food)}/20）`);
+    if (acting || current !== bot || !botConnected || !current?.entity || !agent || agent.disposed || current.health <= 0) return;
+    acting = true;
+    try {
+      const behavior = cfg.behavior;
+      const threat = behavior.autoDefend && current.nearestEntity(e =>
+        e.kind === 'Hostile mobs' && e.position && e.position.distanceTo(current.entity.position) < 5);
+      const critical = threat && (current.health <= 6 || threat.name === 'creeper');
+      if (critical && Date.now() - lastFlee > 15000) {
+        lastFlee = Date.now();
+        if (agent.busy) {
+          agent.interrupt({clearQueue:false});
+          log('⚠️ 遭遇危险，已中止当前动作，优先撤退');
+          await sleep(100);
         }
-      } catch {
-        /* ignore */
+        if (!agent.busy && current === bot) await agent.runManual('flee', {distance:12});
+        return;
       }
-    }
-
-    // 自动反击
-    if (cfg.behavior.autoDefend && bot.health !== undefined && bot.health < 12) {
-      const threat = bot.nearestEntity(
-        (e) => e.kind === 'Hostile mobs' && e.position.distanceTo(bot.entity.position) < 5
-      );
-      if (threat && !brain.busy) {
-        try {
-          await bot.lookAt(threat.position.offset(0, (threat.height || 1.6) * 0.85, 0), true);
-          bot.attack(threat);
-          log(`⚔️ 自动反击: ${threat.name}`);
-        } catch {
-          /* ignore */
-        }
+      if (agent.busy) return;
+      if (behavior.autoEat && current.food < behavior.autoEatThreshold &&
+          current.inventory.items().some(i => current.registry.foodsByName?.[i.name])) {
+        const result = await agent.runManual('eat');
+        log('🍖 自动进食 ' + result);
+        return;
       }
-    }
+      if (threat && current.health < 12) {
+        await current.lookAt(threat.position.offset(0,(threat.height || 1.6)*0.85,0), true);
+        if (current === bot && !agent.busy && !agent.disposed && threat.isValid) current.attack(threat);
+        return;
+      }
+      if (!threat && behavior.autoPickupDrops && Date.now()-lastPickup > 20000 &&
+          current.inventory.emptySlotCount() > 0 && current.nearestEntity(e =>
+            e.name === 'item' && e.position?.distanceTo(current.entity.position) < 5)) {
+        lastPickup = Date.now();
+        const result = await agent.runManual('pick_up_items', {radius:5},true);
+        log('🎒 自动拾取 ' + result);
+      }
+    } catch (err) {
+      if (!agent.cancelled && !agent.disposed && !/没有食物/.test(err.message)) log('自动行为未完成 ' + err.message);
+    } finally { acting = false; }
   }, 2000);
 }
 
@@ -494,9 +496,9 @@ process.on('message', async (msg) => {
         break;
       case 'skill': {
         if (!bot?.entity) throw new Error('bot 还没进入游戏');
-        const ctx = { bot, cfg, events, log };
+        if (!brain || brain.disposed) throw Error('机器人未就绪');
         log(`🕹  [控制台] 手动执行 ${msg.name} ${JSON.stringify(msg.args || {})}`);
-        const out = await runSkill(ctx, msg.name, msg.args);
+        const out = await brain.runManual(msg.name, msg.args);
         const text = typeof out === 'string' ? out : JSON.stringify(out);
         log(`  ↳ 结果: ${text.slice(0, 220)}`);
         toParent({ t: 'toast', level: 'ok', text: `[${msg.name}] ${text}` });
